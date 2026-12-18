@@ -27,6 +27,10 @@ curl -fsSL https://raw.githubusercontent.com/oartemios/tg-bridge/main/install.sh
 сам определит chat id, запишет конфиг (600), отправит тестовое сообщение и предложит
 запустить watcher. Неинтерактивно: `tg setup --token X --chat-id N`.
 
+Telegram может быть где угодно — телефон, десктоп, web: мост работает через HTTP API,
+клиент не участвует. `/start` и сообщения с телефона приходят так же; ответы бота приходят
+push-уведомлениями. Не успеваешь за 120 с — `tg setup --wait 300`.
+
 Если watcher запущен — сначала останови его (`tg watch stop`): Telegram допускает только
 один потребитель `getUpdates`, иначе setup получит 409. После настройки — `tg watch start`.
 Chat id определяется по новому сообщению боту: уже прочитанные watcher'ом апдейты сервер

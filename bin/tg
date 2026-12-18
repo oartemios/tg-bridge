@@ -148,13 +148,14 @@ def setup(argv):
         token = argv[argv.index("--token") + 1]
     if "--chat-id" in argv:
         chat_id = int(argv[argv.index("--chat-id") + 1])
+    wait = int(argv[argv.index("--wait") + 1]) if "--wait" in argv else 120
     if not token:
         token = input("Токен бота от BotFather: ").strip()
     bot = api("getMe", token=token)
     print(f"Бот: @{bot['username']} ({bot['first_name']})")
     if not chat_id:
-        print(f"Открой https://t.me/{bot['username']} и нажми /start или напиши любое сообщение (жду до 120 с)…")
-        deadline = time.time() + 120
+        print(f"Открой https://t.me/{bot['username']} и нажми /start или напиши любое сообщение (жду до {wait} с)…")
+        deadline = time.time() + wait
         seen = 0
         while time.time() < deadline and not chat_id:
             for u in api("getUpdates", token=token, offset=seen + 1, timeout=10, allowed_updates=["message"]):
