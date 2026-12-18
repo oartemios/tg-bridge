@@ -2,7 +2,7 @@
 """TG-канал личного бота: send/read/watch/me. Конфиг: ~/.config/tg-bridge/config.json (600)."""
 import json, os, sys, time, urllib.error, urllib.request, urllib.parse
 
-VERSION = "0.4.0"  # единственный источник версии: build.sh берёт отсюда, install.sh показывает через `tg version`
+VERSION = "0.4.1"  # единственный источник версии: build.sh берёт отсюда, install.sh показывает через `tg version`
 if len(sys.argv) > 1 and sys.argv[1] in ("version", "--version"):  # до чтения конфига: версия работает всегда
     print(f"tg-bridge {VERSION}"); sys.exit(0)
 from pathlib import Path
