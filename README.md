@@ -87,6 +87,24 @@ curl -fsSL https://raw.githubusercontent.com/oartemios/tg-bridge/main/install.sh
   `tg watch start` (запустить снова). Лог — `~/.config/tg-bridge/watch.log`.
 - Проверка канала: `tg me` (какой бот и в какой диалог шлём), `tg version` (версия).
 
+### Голосовые сообщения
+
+Голосовые, аудио и видеокружки можно присылать боту как обычные сообщения — их расшифрует
+хук `stt_cmd` из конфига (`~/.config/tg-bridge/config.json`). В комплекте пример через
+OpenAI Whisper API — `examples/stt-openai.py`:
+
+```json
+"stt_cmd": "python3 ~/.local/share/tg-bridge/examples/stt-openai.py"
+```
+
+Нужен ключ `OPENAI_API_KEY` в окружении watcher'а (для systemd — через `EnvironmentFile`).
+Модель — `TG_STT_MODEL` (по умолчанию `whisper-1`), язык — `TG_STT_LANG` (необязательно,
+например `ru`). Цена Whisper — около $0.006 за минуту аудио, лимит файла — 25 МБ.
+Хук получает аудио в stdin, путь к временному файлу — в `TG_VOICE_FILE`, длительность
+в секундах — в `TG_VOICE_DURATION`; распознанный текст печатает в stdout. В чате такое
+сообщение выглядит как «(голосовое, N сек): текст». Без `stt_cmd` голосовые не теряются:
+придёт пометка «stt_cmd не настроен», а если хук не смог распознать — «не распознано».
+
 ## Агент в облаке: ассистент 24/7 (опционально)
 
 Хочется, чтобы бот отвечал, даже когда ваш компьютер выключен? Перенесите агента на маленькую
@@ -143,7 +161,7 @@ curl -fsSL https://raw.githubusercontent.com/oartemios/tg-bridge/main/install.sh
 | `build.sh` | сборка архива релиза в `dist/` |
 | `test.sh` | проверки: синтаксис, версия, архив, установка в песочный HOME, хук доставки |
 | `docs/cloud-agent.md` | агент в облаке: сценарии, развёртывание, безопасность |
-| `examples/` | хук доставки к агенту pi и systemd-юнит для облачной VM |
+| `examples/` | хук доставки к агенту pi, хук распознавания голосовых `stt-openai.py` и systemd-юнит для облачной VM |
 | `.github/workflows/` | CI (Linux/macOS) и релиз по тегу `v*` |
 | `AGENTS.md` | правила разработки: ветки + PR, защищённый main, релизы |
 

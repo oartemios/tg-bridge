@@ -2,7 +2,7 @@
 """TG-канал личного бота: send/read/watch/me. Конфиг: ~/.config/tg-bridge/config.json (600)."""
 import json, os, sys, time, urllib.error, urllib.request, urllib.parse
 
-VERSION = "0.2.1"  # единственный источник версии: build.sh берёт отсюда, install.sh показывает через `tg version`
+VERSION = "0.3.0"  # единственный источник версии: build.sh берёт отсюда, install.sh показывает через `tg version`
 if len(sys.argv) > 1 and sys.argv[1] in ("version", "--version"):  # до чтения конфига: версия работает всегда
     print(f"tg-bridge {VERSION}"); sys.exit(0)
 from pathlib import Path
@@ -61,9 +61,43 @@ def send(argv):
     STATE.write_text(json.dumps(st) + "\n"); STATE.chmod(0o600)
     print("sent:", ", ".join(map(str, ids)))
 
+def _stt(m):
+    """Голосовое/аудио/видеокружок → текст через хук stt_cmd из конфига.
+    Хук получает байты аудио в stdin и путь к файлу в TG_VOICE_FILE (TG_VOICE_DURATION — секунды);
+    stdout хука — распознанный текст, код выхода 0 = успех. Без хука или при ошибке — пометка."""
+    import subprocess, tempfile
+    v = m.get("voice") or m.get("audio") or m.get("video_note")
+    if not v:
+        return None
+    kind = "аудио" if m.get("audio") else "голосовое"
+    label = f"{kind}, {v.get('duration') or 0} сек"
+    hook = (CFG or {}).get("stt_cmd")
+    if not hook:
+        return f"<{label}: stt_cmd не настроен>"
+    path = None
+    try:
+        f = api("getFile", file_id=v["file_id"])
+        url = f"https://api.telegram.org/file/bot{CFG['token']}/{f['file_path']}"
+        with urllib.request.urlopen(url, timeout=90) as r:
+            data = r.read()
+        with tempfile.NamedTemporaryFile(prefix="tg-voice-", suffix=".ogg", delete=False) as t:
+            t.write(data); path = t.name
+        env = dict(os.environ, TG_VOICE_FILE=path, TG_VOICE_DURATION=str(v.get("duration") or 0))
+        r = subprocess.run(hook, shell=True, input=data, capture_output=True, timeout=300, env=env)
+        if r.returncode == 0 and r.stdout.strip():
+            return f"({label}): {r.stdout.decode(errors='replace').strip()}"
+        print(f"watch: stt rc={r.returncode}: {r.stderr.decode(errors='replace').strip()[:200]}", flush=True)
+    except Exception as e:
+        print(f"watch: stt ошибка: {e}", flush=True)
+    finally:
+        if path:
+            try: os.unlink(path)
+            except OSError: pass
+    return f"<{label}: не распознано>"
+
 def msg_text(m, seen):
     """Текст сообщения; цитата reply — только если оригинал ещё не видели (дедуп по message_id)."""
-    text = m.get("text") or m.get("caption") or "<non-text>"
+    text = m.get("text") or m.get("caption") or _stt(m) or "<non-text>"
     r = m.get("reply_to_message")
     if r and r.get("message_id") not in seen:
         q = r.get("text") or r.get("caption") or "<non-text>"
