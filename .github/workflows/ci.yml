@@ -12,9 +12,17 @@ jobs:
   test:
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # macOS — на Intel-образе: у GitHub дефицит arm64-раннеров (очередь >15 мин,
+        # job отменяется самим GitHub: "not acquired by Runner of type hosted").
+        # label сохраняет имя проверки "test (macos-latest)" — защита main не меняется.
+        include:
+          - os: ubuntu-latest
+            label: ubuntu-latest
+          - os: macos-15-intel
+            label: macos-latest
+    name: test (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 45 || 15 }}
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 15 || 45 }}
     steps:
       - uses: actions/checkout@v7
       - name: Проверки (синтаксис, версия, архив, установка из архива)
