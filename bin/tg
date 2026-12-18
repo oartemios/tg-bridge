@@ -53,21 +53,31 @@ def send(argv):
         ids.append(api("sendMessage", **params)["message_id"])
     print("sent:", ", ".join(map(str, ids)))
 
+def msg_text(m):
+    text = m.get("text") or m.get("caption") or "<non-text>"
+    r = m.get("reply_to_message")
+    if r:
+        q = r.get("text") or r.get("caption") or "<non-text>"
+        text = f"(в ответ на: «{q}») {text}"
+    return text
+
 def read(argv):
     need()
     wait = 0
     if "--wait" in argv:
         wait = int(argv[argv.index("--wait") + 1])
-    offset = json.loads(STATE.read_text()).get("offset", 0) if STATE.exists() else 0
+    st = json.loads(STATE.read_text()) if STATE.exists() else {}
+    offset = st.get("offset", 0)
     updates = api("getUpdates", offset=offset + 1, timeout=wait, allowed_updates=["message"])
     for u in updates:
         m = u.get("message") or {}
         c = m.get("chat") or {}
         who = c.get("username") or c.get("first_name") or c.get("id")
-        print(f"[{c.get('id')} {who}] {m.get('text', '<non-text>')}")
+        print(f"[{c.get('id')} {who}] {msg_text(m)}")
         offset = max(offset, u["update_id"])
     if updates:
-        STATE.write_text(json.dumps({"offset": offset}) + "\n"); STATE.chmod(0o600)
+        st["offset"] = offset
+        STATE.write_text(json.dumps(st) + "\n"); STATE.chmod(0o600)
     if not updates:
         print("(новых сообщений нет)")
 
@@ -112,7 +122,7 @@ def watch_loop():
                 c = m.get("chat") or {}
                 offset = max(offset, u["update_id"])
                 if c.get("id") == CFG["chat_id"]:
-                    text = m.get("text", "<non-text>")
+                    text = msg_text(m)
                     print(f"watch: recv {u['update_id']} {time.strftime('%F %T')}: {text}", flush=True)
                     if not deliver(text):
                         pending.append(text)
