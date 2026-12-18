@@ -2,7 +2,7 @@
 """TG-канал личного бота: send/read/watch/me. Конфиг: ~/.config/tg-bridge/config.json (600)."""
 import json, os, sys, time, urllib.error, urllib.request, urllib.parse
 
-VERSION = "0.3.0"  # единственный источник версии: build.sh берёт отсюда, install.sh показывает через `tg version`
+VERSION = "0.4.0"  # единственный источник версии: build.sh берёт отсюда, install.sh показывает через `tg version`
 if len(sys.argv) > 1 and sys.argv[1] in ("version", "--version"):  # до чтения конфига: версия работает всегда
     print(f"tg-bridge {VERSION}"); sys.exit(0)
 from pathlib import Path
@@ -269,6 +269,38 @@ def _alive(pid):
     except ProcessLookupError:
         return False
 
+def _sh_single(s):
+    """Значение для sh в одинарных кавычках (выдерживает и одинарные кавычки внутри)."""
+    return "'" + s.replace("'", "'\\''") + "'"
+
+def _dq(p):
+    """Строка-путь для sh в двойных кавычках."""
+    s = str(p)
+    return '"' + "".join("\\" + c if c in '\\"$`' else c for c in s) + '"'
+
+def _stt_example():
+    """Путь к примеру stt-openai.py: TG_BRIDGE_HOME (или ~/.local/share/tg-bridge), запасной — рядом со скриптом."""
+    home = Path(os.environ.get("TG_BRIDGE_HOME") or (Path.home() / ".local/share/tg-bridge"))
+    for p in (home / "examples" / "stt-openai.py",
+              Path(__file__).resolve().parent.parent / "examples" / "stt-openai.py"):
+        if p.is_file():
+            return p
+    return None
+
+def _enable_stt(key, cfg, cfg_path):
+    """Включить голосовые: ключ → CFG_DIR/stt.env (600), stt_cmd → config.json. Ключ не печатать."""
+    ex = _stt_example()
+    if ex is None:
+        print("tg setup: пример examples/stt-openai.py не найден — голосовые не включены (переустанови tg-bridge).", file=sys.stderr)
+        return False
+    env_path = CFG_DIR / "stt.env"
+    env_path.write_text(f"export OPENAI_API_KEY={_sh_single(key)}\n")
+    env_path.chmod(0o600)
+    cfg["stt_cmd"] = f". {_dq(env_path)}; exec python3 {_dq(ex)}"
+    cfg_path.write_text(json.dumps(cfg, indent=1) + "\n")
+    cfg_path.chmod(0o600)
+    return True
+
 def setup(argv):
     global CFG
     token = chat_id = None
@@ -277,6 +309,13 @@ def setup(argv):
     if "--chat-id" in argv:
         chat_id = int(argv[argv.index("--chat-id") + 1])
     wait = int(argv[argv.index("--wait") + 1]) if "--wait" in argv else 120
+    stt_key = argv[argv.index("--stt-key") + 1] if "--stt-key" in argv else None
+    if stt_key is not None and not stt_key:
+        sys.exit("tg setup: пустой --stt-key")
+    if "--stt" in argv and stt_key is None:
+        stt_key = os.environ.get("OPENAI_API_KEY") or None
+        if not stt_key:
+            sys.exit("tg setup: для --stt нужен OPENAI_API_KEY в окружении (или укажи --stt-key KEY)")
     if not token:
         token = input("Вставь токен, который прислал @BotFather при создании бота (копируется с любого устройства с Telegram): ").strip()
     bot = api("getMe", token=token)
@@ -307,6 +346,14 @@ def setup(argv):
     CFG = cfg
     api("sendMessage", chat_id=chat_id, text="tg-bridge настроен: канал работает.", disable_web_page_preview="true")
     print("Настройки записаны с закрытыми правами. Проверь Telegram на своём устройстве: должно прийти сообщение «tg-bridge настроен: канал работает».")
+    if stt_key is None and sys.stdin.isatty():
+        if input("Расшифровывать голосовые через OpenAI Whisper (~$0.006/мин)? [y/N]: ").strip().lower() == "y":
+            stt_key = input("Ключ OpenAI API (OPENAI_API_KEY): ").strip() or None
+            if stt_key is None:
+                print("Ключ не введён — голосовые не включены.")
+    if stt_key and _enable_stt(stt_key, cfg, cfg_path):
+        CFG = cfg
+        print("Голосовые включены: ключ сохранён в stt.env (права 600), расшифровка — OpenAI Whisper (~$0.006/мин).")
     if os.environ.get("HC_TERMINAL_ID") and input("Запустить наблюдателя? Он будет сам передавать твои сообщения агенту в сессию [y/N]: ").strip().lower() == "y":
         watch(["start"])
 

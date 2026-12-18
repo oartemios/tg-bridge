@@ -99,6 +99,7 @@ export OPENAI_API_KEY=...   # или другой провайдер; либо: 
 **Голосовые в облаке (опционально).** Добавьте в тот же конфиг поле `stt_cmd` —
 `"python3 ~/.local/share/tg-bridge/examples/stt-openai.py"`. Ключ `OPENAI_API_KEY` у агента уже
 есть: передайте его watcher'у через тот же `EnvironmentFile` (для session-режима — `export`).
+`tg setup` умеет включить голосовые сам (вопрос в мастере или флаг `--stt-key`), ключ ляжет в `~/.config/tg-bridge/stt.env` (600).
 Голосовые, аудио и видеокружки будут расшифрованы (Whisper, ~$0.006/мин); без `stt_cmd`
 они приходят с пометкой «stt_cmd не настроен».
 
