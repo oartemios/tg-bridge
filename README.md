@@ -1,5 +1,7 @@
 # tg-bridge — Telegram-канал между вами и вашим ИИ-агентом
 
+[![CI](https://github.com/oartemios/tg-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/oartemios/tg-bridge/actions/workflows/ci.yml)
+
 Вы пишете боту в Telegram с телефона или компьютера — сообщение попадает агенту на вашем
 компьютере, он просыпается и отвечает вам в Telegram. Удобно, когда отошли от компьютера:
 задачи, вопросы, отчёты и ссылки ходят через обычный чат.
@@ -121,6 +123,8 @@ curl -fsSL https://raw.githubusercontent.com/oartemios/tg-bridge/main/install.sh
 | `install.sh` | установка одной публичной командой |
 | `config.example.json` | пример конфига (токен + номер диалога) |
 | `build.sh` | сборка архива релиза в `dist/` |
+| `test.sh` | проверки: синтаксис, версия, архив, установка в песочный HOME |
+| `.github/workflows/` | CI (Linux/macOS) и релиз по тегу `v*` |
 
 ## Версия и сборка архива
 
@@ -139,5 +143,9 @@ sh build.sh
 Незакоммиченные изменения отслеживаемых файлов попадут в архив (скрипт предупредит),
 а новые неотслеживаемые файлы — нет: сначала `git add`.
 
-Выпуск версии: поднять `VERSION` в `bin/tg`, закоммитить (новые файлы — `git add`),
-поставить тег `v<версия>` и собрать архив (`sh build.sh`).
+Проверки перед коммитом: `sh test.sh` (те же гоняет CI на Linux и macOS при пуше в main
+и на pull request).
+
+Выпуск версии: поднять `VERSION` в `bin/tg`, закоммитить, поставить тег `v<версия>`
+и запушить его (`git push origin v<версия>`). GitHub Actions прогонит проверки, соберёт
+архив и приложит его с контрольной суммой к GitHub Release. Локальная сборка — `sh build.sh`.

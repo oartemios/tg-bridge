@@ -23,6 +23,7 @@ COPYFILE_DISABLE=1 tar -czf "dist/$NAME.tar.gz" -C "$TMP" "$NAME"  # без ._ �
 if command -v shasum >/dev/null 2>&1; then SHA="shasum -a 256"
 elif command -v sha256sum >/dev/null 2>&1; then SHA="sha256sum"
 else echo "build: нужны shasum или sha256sum для контрольной суммы" >&2; exit 1; fi
+# shellcheck disable=SC2086  # намеренно: "shasum -a 256" — два слова
 (cd dist && $SHA "$NAME.tar.gz" > "$NAME.tar.gz.sha256")
 echo "готово: dist/$NAME.tar.gz"
 cat "dist/$NAME.tar.gz.sha256"
