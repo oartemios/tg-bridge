@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""TG-канал личного бота: send/read/me. Конфиг: ~/.config/freehand-telegram/config.json (600)."""
+"""TG-канал личного бота: send/read/watch/me. Конфиг: ~/.config/tg-bridge/config.json (600)."""
 import json, os, sys, time, urllib.request, urllib.parse
 from pathlib import Path
 
-CFG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "freehand-telegram"
+CFG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "tg-bridge"
 CFG = json.loads((CFG_DIR / "config.json").read_text())
 STATE = CFG_DIR / "state.json"
 

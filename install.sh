@@ -1,27 +1,27 @@
 #!/usr/bin/env sh
-# Установка/переapply TG-моста Freehand. Идемпотентно.
+# Установка/переapply TG-моста (харнес-агностик). Идемпотентно.
 # Одна публичная команда (ставит и обновляет):
-#   curl -fsSL https://raw.githubusercontent.com/oartemios/freehand-telegram/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/oartemios/tg-bridge/main/install.sh | sh
 # Локально из клона: sh install.sh.
 # Режимы: рядом с файлами репо — применяет; иначе сам клонирует/обновляет репо
-# в ~/.freehand/telegram-integration (переопределяется FREEHAND_TELEGRAM_HOME) и применяет оттуда.
+# в ~/.local/share/tg-bridge (переопределяется TG_BRIDGE_HOME) и применяет оттуда.
 set -eu
 HERE="$(cd "$(dirname "$0")" 2>/dev/null && pwd)" || HERE=""
 if [ -z "$HERE" ] || [ ! -f "$HERE/bin/tg" ]; then
-  TARGET="${FREEHAND_TELEGRAM_HOME:-$HOME/.freehand/telegram-integration}"
+  TARGET="${TG_BRIDGE_HOME:-$HOME/.local/share/tg-bridge}"
   mkdir -p "$(dirname "$TARGET")"
   if [ -d "$TARGET/.git" ]; then
     git -C "$TARGET" pull --ff-only --quiet || echo "install: pull не удался — применяю локальную копию" >&2
   elif [ -f "$TARGET/install.sh" ]; then
     : # существующая копия без git
-  elif command -v git >/dev/null 2>&1 && git clone --depth 1 --quiet https://github.com/oartemios/freehand-telegram.git "$TARGET"; then
+  elif command -v git >/dev/null 2>&1 && git clone --depth 1 --quiet https://github.com/oartemios/tg-bridge.git "$TARGET"; then
     :
   else
     command -v curl >/dev/null 2>&1 || { echo "install: нужны git или curl" >&2; exit 1; }
     TMP="$(mktemp -d)"
-    curl -fsSL https://codeload.github.com/oartemios/freehand-telegram/tar.gz/refs/heads/main | tar -xz -C "$TMP"
+    curl -fsSL https://codeload.github.com/oartemios/tg-bridge/tar.gz/refs/heads/main | tar -xz -C "$TMP"
     mkdir -p "$TARGET"
-    cp -R "$TMP/freehand-telegram-main/." "$TARGET/"
+    cp -R "$TMP/tg-bridge-main/." "$TARGET/"
     rm -rf "$TMP"
   fi
   exec sh "$TARGET/install.sh"
@@ -30,12 +30,16 @@ fi
 mkdir -p ~/.local/bin
 cp "$HERE/bin/tg" ~/.local/bin/tg
 chmod +x ~/.local/bin/tg
-mkdir -p ~/.freehand/skills/telegram-bot
-cp "$HERE/SKILL.md" ~/.freehand/skills/telegram-bot/SKILL.md
-mkdir -p ~/.config/freehand-telegram
-chmod 700 ~/.config/freehand-telegram
-if [ ! -e ~/.config/freehand-telegram/config.example.json ]; then
-  cp "$HERE/config.example.json" ~/.config/freehand-telegram/config.example.json
+for root in "$HOME/.freehand" "$HOME/.claude" "$HOME/.config/opencode" "$HOME/.codex"; do
+  if [ -d "$root" ]; then
+    mkdir -p "$root/skills/telegram-bot"
+    cp "$HERE/SKILL.md" "$root/skills/telegram-bot/SKILL.md"
+  fi
+done
+mkdir -p ~/.config/tg-bridge
+chmod 700 ~/.config/tg-bridge
+if [ ! -e ~/.config/tg-bridge/config.example.json ]; then
+  cp "$HERE/config.example.json" ~/.config/tg-bridge/config.example.json
 fi
-echo "готово: ~/.local/bin/tg, скилл telegram-bot, пример конфига"
-echo "настройка: токен BotFather + chat id в ~/.config/freehand-telegram/config.json (600), см. README"
+echo "готово: ~/.local/bin/tg, скилл telegram-bot в обнаруженных харнесах, пример конфига"
+echo "настройка: токен BotFather + chat id в ~/.config/tg-bridge/config.json (600), см. README"

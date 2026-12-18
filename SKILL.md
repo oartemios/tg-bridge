@@ -5,21 +5,22 @@ description: "Send and receive Telegram DMs through the user's personal bot via 
 
 # Telegram via the personal bot
 
-Channel: bot @tg_personal_agent_bot ↔ owner DM. Config `~/.config/freehand-telegram/config.json`
+Harness-agnostic: any agent harness (Freehand, Claude Code, opencode, Codex, …) in a Herdr
+terminal; `tg send`/`tg read` work even outside Herdr. Config `~/.config/tg-bridge/config.json`
 (mode 600): `token`, `chat_id`. **Never print, echo, commit or send the token anywhere.**
 
 ## CLI (`~/.local/bin/tg`)
 - `tg send "text"` — message to the owner DM; `tg send -` reads stdin; `--html` for HTML
   (escape `& < >` yourself); texts > 4096 chars are split automatically.
 - `tg read [--wait S]` — new incoming messages, long-polls up to S seconds; offset persisted in
-  `~/.config/freehand-telegram/state.json`, so no duplicates. Telegram keeps updates ~24 h.
+  `~/.config/tg-bridge/state.json`, so no duplicates. Telegram keeps updates ~24 h.
 - `tg me` — bot identity and owner chat id (health check).
 
 ## Receiving
 - **Watcher (preferred in a Herdr terminal):** `tg watch start` daemonizes a long-poll loop that
   delivers each owner message into the current session via `hc send $HC_TERMINAL_ID "[tg от владельца] …"`
   (wakes the agent; queued while working). Manage: `tg watch status|stop`; log
-  `~/.config/freehand-telegram/watch.log`, pid/terminal in `watch.json`.
+  `~/.config/tg-bridge/watch.log`, pid/terminal in `watch.json`.
   Restart the watcher if the session's terminal id changes. While it runs, `tg read` shows nothing
   new (the watcher advances the shared offset).
 - Without watcher: poll on demand — `tg read --wait 60` when a reply is expected, or `tg read`
@@ -34,11 +35,11 @@ Channel: bot @tg_personal_agent_bot ↔ owner DM. Config `~/.config/freehand-tel
   who never pressed /start).
 
 ## Maintenance
-- Repo: https://github.com/oartemios/freehand-telegram — install/update with one command:
-  `curl -fsSL https://raw.githubusercontent.com/oartemios/freehand-telegram/main/install.sh | sh`.
+- Repo: https://github.com/oartemios/tg-bridge — install/update with one command:
+  `curl -fsSL https://raw.githubusercontent.com/oartemios/tg-bridge/main/install.sh | sh`.
 
 ## Setup on a new machine
 1. BotFather → /newbot → token; the user opens the bot and presses /start.
-2. `tg read` shows the owner's chat id; write `~/.config/freehand-telegram/config.json`
+2. `tg read` shows the owner's chat id; write `~/.config/tg-bridge/config.json`
    `{"token": "...", "chat_id": N}`, chmod 600 (dir 700).
 3. `tg me` and a test `tg send` to verify.

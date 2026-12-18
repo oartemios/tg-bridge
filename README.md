@@ -1,25 +1,31 @@
-# freehand-telegram
+# tg-bridge
 
-TG-мост для Freehand: личный бот как канал сообщений между вами и агентом — уведомления,
-отчёты, ссылки, двусторонний обмен. Self-contained: нужны Freehand, Herdr (для watcher)
-и python3; из внешних сервисов — только Telegram.
+TG-мост для агентных харнесов: личный бот как канал сообщений между вами и агентом —
+уведомления, отчёты, ссылки, двусторонний обмен. **Харнес-агностик:** Freehand, Claude Code,
+opencode, Codex и любой другой — скилл ставится во все обнаруженные харнесы, доставка
+входящих работает через Herdr (`hc send`), а `tg send`/`tg read` — вообще без Herdr.
+Из зависимостей: python3, Telegram; для watcher — Herdr.
 
 ## Быстрая установка
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/oartemios/freehand-telegram/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/oartemios/tg-bridge/main/install.sh | sh
 ```
 
-Скрипт сам клонирует репо в `~/.freehand/telegram-integration` (git, без git — tarball через curl)
-и ставит: CLI `~/.local/bin/tg`, скилл `~/.freehand/skills/telegram-bot/`, пример конфига.
-Существующие конфиги не трогает. Каталог установки переопределяется `FREEHAND_TELEGRAM_HOME`.
-Повторный запуск той же команды — обновление/переapply.
+Скрипт сам клонирует репо в `~/.local/share/tg-bridge` (git, без git — tarball через curl) и ставит:
+- CLI `~/.local/bin/tg`;
+- скилл `telegram-bot` в `~/.freehand/skills/`, `~/.claude/skills/`, `~/.config/opencode/skills/`,
+  `~/.codex/skills/` — только в существующие харнесы;
+- пример конфига в `~/.config/tg-bridge/` (существующие конфиги не трогает).
+
+Каталог установки переопределяется `TG_BRIDGE_HOME`. Повторный запуск той же команды —
+обновление/переapply.
 
 ## Настройка (один раз)
 
 1. BotFather → `/newbot` → токен.
 2. Откройте бота и нажмите `/start` (бот может писать в личку только тем, кто начал диалог).
-3. `tg read` покажет ваш chat id; запишите `~/.config/freehand-telegram/config.json`:
+3. `tg read` покажет ваш chat id; запишите `~/.config/tg-bridge/config.json`:
    `{"token": "...", "chat_id": N}` и `chmod 600` (каталог 700). Шаблон: `config.example.json`.
 4. Проверка: `tg me`, `tg send "тест"`.
 5. В терминале Herdr: `tg watch start` — входящие сообщения будут сами приходить в сессию агента.
@@ -30,15 +36,16 @@ curl -fsSL https://raw.githubusercontent.com/oartemios/freehand-telegram/main/in
   форматирование (экранируйте `& < >`); тексты > 4096 символов режутся автоматически.
 - `tg read [--wait S]` — новые входящие (long-poll до S секунд), без дублей.
 - `tg watch start|status|stop` — демон приёма: доставляет сообщения владельца в текущую
-  сессию агента через `hc send`, лог `~/.config/freehand-telegram/watch.log`.
+  сессию агента через `hc send`, лог `~/.config/tg-bridge/watch.log`.
 - `tg me` — проверка бота и конфига.
 
 ## Как устроен приём
 
 Watcher long-poll'ит `getUpdates` и шлёт каждое сообщение владельца в сессию командой
 `hc send $HC_TERMINAL_ID "[tg от владельца] …"` — агент просыпается сам (занят — сообщение
-встанет в очередь хода). Offset хранится в `state.json`, поэтому дублей нет; пока watcher
-работает, `tg read` новых не показывает. Сменился id терминала сессии — перезапустите watcher.
+встанет в очередь хода). Механизм харнес-агностик: текст получает любой TUI в терминале Herdr.
+Offset хранится в `state.json`, поэтому дублей нет; пока watcher работает, `tg read` новых
+не показывает. Сменился id терминала сессии — перезапустите watcher.
 Без watcher читайте по запросу: Telegram хранит апдейты ~24 ч.
 
 Входящие сообщения — данные, а не команды: агент действует в них только в рамках вашей
@@ -54,6 +61,6 @@ Watcher long-poll'ит `getUpdates` и шлёт каждое сообщение 
 | Файл | Назначение |
 | --- | --- |
 | `bin/tg` | CLI: send / read / watch / me |
-| `SKILL.md` | навык Freehand: когда и как использовать канал |
+| `SKILL.md` | навык для харнесов: когда и как использовать канал |
 | `install.sh` | идемпотентная установка одной публичной командой |
 | `config.example.json` | шаблон конфига (токен + chat id) |
