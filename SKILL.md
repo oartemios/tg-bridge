@@ -21,7 +21,9 @@ terminal; `tg send`/`tg read` work even outside Herdr. Config `~/.config/tg-brid
   delivers each owner message into the current session via `hc send $HC_TERMINAL_ID "[tg от владельца] …"`
   (wakes the agent; queued while working). Manage: `tg watch status|stop`; log
   `~/.config/tg-bridge/watch.log`, pid/terminal in `watch.json`.
-  Restart the watcher if the session's terminal id changes (`start` refuses a dead terminal).
+  Restart the watcher if the session's terminal id changes (`start` refuses a dead terminal
+  or a bare shell). Delivery targets any harness Herdr runs: the watcher checks the terminal's
+  foreground process, and if the agent is gone (shell/dead terminal) messages wait in the queue.
   Every received message is logged to `watch.log`; if delivery fails the text is kept in a
   pending queue (`state.json`) and retried until delivered — `tg watch status` shows the count.
   Reply quotes are forwarded as `(в ответ на: «…`) only once: messages already seen (received

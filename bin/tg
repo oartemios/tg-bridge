@@ -97,11 +97,35 @@ def me(_):
 WATCH = CFG_DIR / "watch.json"
 LOG = CFG_DIR / "watch.log"
 
+SHELLS = {"fish", "bash", "zsh", "sh", "dash", "ksh", "nu", "pwsh", "powershell"}
+
+def _term_ready(term):
+    """Готов ли терминал принять сообщение агенту (харнес-агностик: смотрим foreground-процесс)."""
+    import subprocess
+    try:
+        g = subprocess.run(["hc", "get", term, "--json"], capture_output=True, text=True, timeout=15)
+        info = json.loads(g.stdout)
+    except Exception as e:
+        return False, f"hc get: {e}"
+    if info.get("state") != "live":
+        return False, f"терминал не жив (state={info.get('state')})"
+    fg = (info.get("foreground") or {}).get("name") or ""
+    base = fg.split("/")[-1]
+    if base.endswith(".exe"):
+        base = base[:-4]
+    if not fg or base in SHELLS:
+        return False, f"в терминале нет агента (foreground={fg or 'пусто'})"
+    return True, fg
+
 def watch_loop():
     import subprocess
     need()
     term = json.loads(WATCH.read_text())["terminal"]
     def deliver(text):
+        ok, why = _term_ready(term)
+        if not ok:
+            print(f"watch: доставка невозможна: {why} — сообщение в очереди", flush=True)
+            return False
         try:
             r = subprocess.run(["hc", "send", term, f"[tg от владельца] {text}"],
                                capture_output=True, timeout=60, text=True)
@@ -150,13 +174,9 @@ def watch(argv):
             sys.exit("tg watch: нет HC_TERMINAL_ID — запускать из терминала Herdr")
         if WATCH.exists() and _alive(json.loads(WATCH.read_text())["pid"]):
             sys.exit("tg watch: уже запущен")
-        r = subprocess.run(["hc", "get", term, "--json"], capture_output=True, text=True)
-        try:
-            state = json.loads(r.stdout).get("state")
-        except ValueError:
-            state = None
-        if state != "live":
-            sys.exit(f"tg watch: терминал {term} не жив (state={state}) — запускай из активного терминала")
+        ok, why = _term_ready(term)
+        if not ok:
+            sys.exit(f"tg watch: {why} — запускай из терминала с живым агентом")
         log = open(LOG, "ab")
         proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "watch-loop"],
                                 start_new_session=True, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
