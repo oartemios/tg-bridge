@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""TG-канал личного бота: send/read/me. Конфиг: ~/.config/freehand-telegram/config.json (600)."""
+import json, os, sys, time, urllib.request, urllib.parse
+from pathlib import Path
+
+CFG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "freehand-telegram"
+CFG = json.loads((CFG_DIR / "config.json").read_text())
+STATE = CFG_DIR / "state.json"
+
+def api(method, **params):
+    data = urllib.parse.urlencode(params).encode()
+    with urllib.request.urlopen(f"https://api.telegram.org/bot{CFG['token']}/{method}", data=data, timeout=90) as r:
+        d = json.load(r)
+    if not d.get("ok"):
+        sys.exit(f"telegram: {d}")
+    return d["result"]
+
+def chunks(text, n=4096):
+    while text:
+        if len(text) <= n:
+            yield text; return
+        cut = text.rfind("\n", 0, n)
+        cut = cut if cut > n // 2 else n
+        yield text[:cut]; text = text[cut:].lstrip("\n")
+
+def send(argv):
+    html = "--html" in argv
+    argv = [a for a in argv if a != "--html"]
+    text = sys.stdin.read() if argv and argv[0] == "-" else " ".join(argv)
+    if not text.strip():
+        sys.exit("tg send: пустой текст")
+    ids = []
+    for part in chunks(text):
+        params = {"chat_id": CFG["chat_id"], "text": part, "disable_web_page_preview": "true"}
+        if html:
+            params["parse_mode"] = "HTML"
+        ids.append(api("sendMessage", **params)["message_id"])
+    print("sent:", ", ".join(map(str, ids)))
+
+def read(argv):
+    wait = 0
+    if "--wait" in argv:
+        wait = int(argv[argv.index("--wait") + 1])
+    offset = json.loads(STATE.read_text()).get("offset", 0) if STATE.exists() else 0
+    updates = api("getUpdates", offset=offset + 1, timeout=wait, allowed_updates=["message"])
+    for u in updates:
+        m = u.get("message") or {}
+        c = m.get("chat") or {}
+        who = c.get("username") or c.get("first_name") or c.get("id")
+        print(f"[{c.get('id')} {who}] {m.get('text', '<non-text>')}")
+        offset = max(offset, u["update_id"])
+    if updates:
+        STATE.write_text(json.dumps({"offset": offset}) + "\n"); STATE.chmod(0o600)
+    if not updates:
+        print("(новых сообщений нет)")
+
+def me(_):
+    b = api("getMe")
+    print(f"@{b['username']} ({b['first_name']}), owner chat {CFG['chat_id']}")
+
+WATCH = CFG_DIR / "watch.json"
+LOG = CFG_DIR / "watch.log"
+
+def watch_loop():
+    import subprocess
+    term = json.loads(WATCH.read_text())["terminal"]
+    while True:
+        try:
+            offset = json.loads(STATE.read_text()).get("offset", 0) if STATE.exists() else 0
+            updates = api("getUpdates", offset=offset + 1, timeout=30, allowed_updates=["message"])
+            for u in updates:
+                m = u.get("message") or {}
+                c = m.get("chat") or {}
+                offset = max(offset, u["update_id"])
+                if c.get("id") == CFG["chat_id"]:
+                    text = m.get("text", "<non-text>")
+                    subprocess.run(["hc", "send", term, f"[tg от владельца] {text}"],
+                                   capture_output=True, timeout=60)
+            if updates:
+                STATE.write_text(json.dumps({"offset": offset}) + "\n"); STATE.chmod(0o600)
+        except Exception as e:
+            print(f"watch: {e}", flush=True)
+            time.sleep(5)
+
+def watch(argv):
+    import signal, subprocess
+    sub = argv[0] if argv else "status"
+    if sub == "start":
+        term = os.environ.get("HC_TERMINAL_ID")
+        if not term:
+            sys.exit("tg watch: нет HC_TERMINAL_ID — запускать из терминала Herdr")
+        if WATCH.exists() and _alive(json.loads(WATCH.read_text())["pid"]):
+            sys.exit("tg watch: уже запущен")
+        log = open(LOG, "ab")
+        proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "watch-loop"],
+                                start_new_session=True, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
+        WATCH.write_text(json.dumps({"pid": proc.pid, "terminal": term}) + "\n"); WATCH.chmod(0o600)
+        print(f"watch started pid {proc.pid} → {term}")
+    elif sub == "stop":
+        if WATCH.exists():
+            pid = json.loads(WATCH.read_text())["pid"]
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            WATCH.unlink()
+            print("watch stopped")
+        else:
+            print("watch not running")
+    elif sub == "loop":
+        watch_loop()
+    else:
+        if WATCH.exists() and _alive(json.loads(WATCH.read_text())["pid"]):
+            w = json.loads(WATCH.read_text())
+            print(f"watch alive pid {w['pid']} → {w['terminal']}")
+        else:
+            print("watch not running")
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+cmd = sys.argv[1] if len(sys.argv) > 1 else "me"
+{"send": send, "read": read, "me": me, "watch": watch, "watch-loop": lambda _: watch_loop()}.get(cmd, lambda _: sys.exit(f"tg: неизвестная команда {cmd}"))(sys.argv[2:])
