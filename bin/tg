@@ -1,16 +1,31 @@
 #!/usr/bin/env python3
 """TG-канал личного бота: send/read/watch/me. Конфиг: ~/.config/tg-bridge/config.json (600)."""
-import json, os, sys, time, urllib.request, urllib.parse
+import json, os, sys, time, urllib.error, urllib.request, urllib.parse
 from pathlib import Path
 
 CFG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "tg-bridge"
-CFG = json.loads((CFG_DIR / "config.json").read_text())
+try:
+    CFG = json.loads((CFG_DIR / "config.json").read_text())
+except FileNotFoundError:
+    CFG = None
 STATE = CFG_DIR / "state.json"
 
-def api(method, **params):
+def need():
+    if CFG is None:
+        sys.exit("tg: нет конфига — выполни `tg setup` (или см. README)")
+
+def api(method, token=None, **params):
+    tok = token or (CFG or {}).get("token")
+    if not tok:
+        sys.exit("tg: нет токена — выполни `tg setup`")
     data = urllib.parse.urlencode(params).encode()
-    with urllib.request.urlopen(f"https://api.telegram.org/bot{CFG['token']}/{method}", data=data, timeout=90) as r:
-        d = json.load(r)
+    try:
+        with urllib.request.urlopen(f"https://api.telegram.org/bot{tok}/{method}", data=data, timeout=90) as r:
+            d = json.load(r)
+    except urllib.error.HTTPError as e:
+        if e.code == 409:
+            sys.exit("tg: getUpdates занят другим процессом (watcher?) — останови его: tg watch stop")
+        raise
     if not d.get("ok"):
         sys.exit(f"telegram: {d}")
     return d["result"]
@@ -24,6 +39,7 @@ def chunks(text, n=4096):
         yield text[:cut]; text = text[cut:].lstrip("\n")
 
 def send(argv):
+    need()
     html = "--html" in argv
     argv = [a for a in argv if a != "--html"]
     text = sys.stdin.read() if argv and argv[0] == "-" else " ".join(argv)
@@ -38,6 +54,7 @@ def send(argv):
     print("sent:", ", ".join(map(str, ids)))
 
 def read(argv):
+    need()
     wait = 0
     if "--wait" in argv:
         wait = int(argv[argv.index("--wait") + 1])
@@ -55,6 +72,7 @@ def read(argv):
         print("(новых сообщений нет)")
 
 def me(_):
+    need()
     b = api("getMe")
     print(f"@{b['username']} ({b['first_name']}), owner chat {CFG['chat_id']}")
 
@@ -63,6 +81,7 @@ LOG = CFG_DIR / "watch.log"
 
 def watch_loop():
     import subprocess
+    need()
     term = json.loads(WATCH.read_text())["terminal"]
     while True:
         try:
@@ -123,5 +142,43 @@ def _alive(pid):
     except ProcessLookupError:
         return False
 
+def setup(argv):
+    token = chat_id = None
+    if "--token" in argv:
+        token = argv[argv.index("--token") + 1]
+    if "--chat-id" in argv:
+        chat_id = int(argv[argv.index("--chat-id") + 1])
+    if not token:
+        token = input("Токен бота от BotFather: ").strip()
+    bot = api("getMe", token=token)
+    print(f"Бот: @{bot['username']} ({bot['first_name']})")
+    if not chat_id:
+        print(f"Открой https://t.me/{bot['username']} и нажми /start или напиши любое сообщение (жду до 120 с)…")
+        deadline = time.time() + 120
+        seen = 0
+        while time.time() < deadline and not chat_id:
+            for u in api("getUpdates", token=token, offset=seen + 1, timeout=10, allowed_updates=["message"]):
+                seen = max(seen, u["update_id"])
+                c = (u.get("message") or {}).get("chat") or {}
+                if c.get("type") == "private":
+                    chat_id = c["id"]
+                    print(f"Диалог найден: chat id {chat_id} ({c.get('username') or c.get('first_name')})")
+                    break
+            if not chat_id:
+                time.sleep(2)
+        if not chat_id:
+            sys.exit("tg setup: сообщения не дождался — напиши боту что-нибудь и запусти снова (или --chat-id N)")
+        STATE.write_text(json.dumps({"offset": seen}) + "\n"); STATE.chmod(0o600)
+    CFG_DIR.mkdir(parents=True, exist_ok=True); CFG_DIR.chmod(0o700)
+    cfg_path = CFG_DIR / "config.json"
+    cfg_path.write_text(json.dumps({"token": token, "chat_id": chat_id}, indent=1) + "\n")
+    cfg_path.chmod(0o600)
+    global CFG
+    CFG = {"token": token, "chat_id": chat_id}
+    api("sendMessage", chat_id=chat_id, text="tg-bridge настроен: канал работает.", disable_web_page_preview="true")
+    print("Конфиг записан (600), тестовое сообщение отправлено.")
+    if os.environ.get("HC_TERMINAL_ID") and input("Запустить watcher (доставка входящих в сессию)? [y/N] ").strip().lower() == "y":
+        watch(["start"])
+
 cmd = sys.argv[1] if len(sys.argv) > 1 else "me"
-{"send": send, "read": read, "me": me, "watch": watch, "watch-loop": lambda _: watch_loop()}.get(cmd, lambda _: sys.exit(f"tg: неизвестная команда {cmd}"))(sys.argv[2:])
+{"send": send, "read": read, "me": me, "watch": watch, "watch-loop": lambda _: watch_loop(), "setup": setup}.get(cmd, lambda _: sys.exit(f"tg: неизвестная команда {cmd}"))(sys.argv[2:])

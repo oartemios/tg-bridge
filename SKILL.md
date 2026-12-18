@@ -39,6 +39,8 @@ terminal; `tg send`/`tg read` work even outside Herdr. Config `~/.config/tg-brid
   `curl -fsSL https://raw.githubusercontent.com/oartemios/tg-bridge/main/install.sh | sh`.
 
 ## Setup on a new machine
+0. Preferred: `tg setup` — wizard (token → getMe → waits /start → chat id → config 600 →
+   test message → optional watcher). Non-interactive: `tg setup --token X --chat-id N`.
 1. BotFather → /newbot → token; the user opens the bot and presses /start.
 2. `tg read` shows the owner's chat id; write `~/.config/tg-bridge/config.json`
    `{"token": "...", "chat_id": N}`, chmod 600 (dir 700).
