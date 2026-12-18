@@ -12,10 +12,9 @@ jobs:
   test:
     strategy:
       matrix:
-        # PR: только Linux (macOS-раннеры GitHub подолгу в очереди).
-        # Пуш в main: Linux + macOS.
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest","macos-latest"]') }}
+        os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - name: Проверки (синтаксис, версия, архив, установка из архива)
