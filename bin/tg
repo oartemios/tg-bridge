@@ -51,14 +51,22 @@ def send(argv):
         if html:
             params["parse_mode"] = "HTML"
         ids.append(api("sendMessage", **params)["message_id"])
+    st = json.loads(STATE.read_text()) if STATE.exists() else {}
+    seen = st.setdefault("seen", [])
+    seen.extend(ids); del seen[:-200]
+    STATE.write_text(json.dumps(st) + "\n"); STATE.chmod(0o600)
     print("sent:", ", ".join(map(str, ids)))
 
-def msg_text(m):
+def msg_text(m, seen):
+    """Текст сообщения; цитата reply — только если оригинал ещё не видели (дедуп по message_id)."""
     text = m.get("text") or m.get("caption") or "<non-text>"
     r = m.get("reply_to_message")
-    if r:
+    if r and r.get("message_id") not in seen:
         q = r.get("text") or r.get("caption") or "<non-text>"
         text = f"(в ответ на: «{q}») {text}"
+        seen.append(r["message_id"])
+    seen.append(m.get("message_id"))
+    del seen[:-200]
     return text
 
 def read(argv):
@@ -73,7 +81,7 @@ def read(argv):
         m = u.get("message") or {}
         c = m.get("chat") or {}
         who = c.get("username") or c.get("first_name") or c.get("id")
-        print(f"[{c.get('id')} {who}] {msg_text(m)}")
+        print(f"[{c.get('id')} {who}] {msg_text(m, st.setdefault('seen', []))}")
         offset = max(offset, u["update_id"])
     if updates:
         st["offset"] = offset
@@ -122,12 +130,13 @@ def watch_loop():
                 c = m.get("chat") or {}
                 offset = max(offset, u["update_id"])
                 if c.get("id") == CFG["chat_id"]:
-                    text = msg_text(m)
+                    text = msg_text(m, st.setdefault("seen", []))
                     print(f"watch: recv {u['update_id']} {time.strftime('%F %T')}: {text}", flush=True)
                     if not deliver(text):
                         pending.append(text)
             if updates or pending != st.get("pending", []):
-                STATE.write_text(json.dumps({"offset": offset, "pending": pending}) + "\n"); STATE.chmod(0o600)
+                st["offset"], st["pending"] = offset, pending
+                STATE.write_text(json.dumps(st) + "\n"); STATE.chmod(0o600)
         except Exception as e:
             print(f"watch: {e}", flush=True)
             time.sleep(5)

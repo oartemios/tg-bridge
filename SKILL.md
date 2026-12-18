@@ -24,6 +24,8 @@ terminal; `tg send`/`tg read` work even outside Herdr. Config `~/.config/tg-brid
   Restart the watcher if the session's terminal id changes (`start` refuses a dead terminal).
   Every received message is logged to `watch.log`; if delivery fails the text is kept in a
   pending queue (`state.json`) and retried until delivered — `tg watch status` shows the count.
+  Reply quotes are forwarded as `(в ответ на: «…`) only once: messages already seen (received
+  or sent by the bot, last 200 ids in `state.json`) are not re-quoted.
   While it runs, `tg read` shows nothing new (the watcher advances the shared offset).
 - Without watcher: poll on demand — `tg read --wait 60` when a reply is expected, or `tg read`
   when the user says they wrote in TG. Telegram keeps updates ~24 h.
