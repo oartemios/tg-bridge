@@ -150,11 +150,11 @@ def setup(argv):
         chat_id = int(argv[argv.index("--chat-id") + 1])
     wait = int(argv[argv.index("--wait") + 1]) if "--wait" in argv else 120
     if not token:
-        token = input("Токен бота от BotFather: ").strip()
+        token = input("Токен бота из @BotFather (скопируй с любого устройства с Telegram): ").strip()
     bot = api("getMe", token=token)
     print(f"Бот: @{bot['username']} ({bot['first_name']})")
     if not chat_id:
-        print(f"Открой https://t.me/{bot['username']} и нажми /start или напиши любое сообщение (жду до {wait} с)…")
+        print(f"Шаг на устройстве с Telegram: открой https://t.me/{bot['username']} и нажми /start или напиши любое сообщение.\nЭтот компьютер ждёт до {wait} с…")
         deadline = time.time() + wait
         seen = 0
         while time.time() < deadline and not chat_id:
@@ -177,7 +177,7 @@ def setup(argv):
     global CFG
     CFG = {"token": token, "chat_id": chat_id}
     api("sendMessage", chat_id=chat_id, text="tg-bridge настроен: канал работает.", disable_web_page_preview="true")
-    print("Конфиг записан (600), тестовое сообщение отправлено.")
+    print("Конфиг записан (600). Проверь Telegram на своём устройстве: тестовое сообщение должно прийти push'ем.")
     if os.environ.get("HC_TERMINAL_ID") and input("Запустить watcher (доставка входящих в сессию)? [y/N] ").strip().lower() == "y":
         watch(["start"])
 
