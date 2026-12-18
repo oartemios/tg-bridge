@@ -14,7 +14,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 45 || 15 }}
     steps:
       - uses: actions/checkout@v7
       - name: Проверки (синтаксис, версия, архив, установка из архива)
