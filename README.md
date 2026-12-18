@@ -96,7 +96,8 @@ curl -fsSL https://raw.githubusercontent.com/oartemios/tg-bridge/main/install.sh
 
 Технически это одно поле в конфиге: `deliver_cmd` — команда-хук, которой watcher передаёт
 сообщения вместо терминала Herdr. В комплекте готовый мост к агенту [pi](https://pi.dev)
-(`examples/pi-bridge.py`) и systemd-юнит с песочницей (`examples/tg-bridge-watch.service`).
+(`examples/pi-bridge.py`: команды чата `/status`, `/new`, `/max`, фоновые задачи `/task`)
+и systemd-юнит с песочницей (`examples/tg-bridge-watch.service`).
 Без этого поля всё работает по-старому.
 
 **Важно:** агент в облаке исполняет команды на сервере по тексту из чата — безопасность здесь
