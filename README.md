@@ -103,6 +103,9 @@ OpenAI Whisper API — `examples/stt-openai.py`:
 а в конфиг мастер пропишет готовый `stt_cmd`, который его подключает.
 
 Нужен ключ `OPENAI_API_KEY` в окружении watcher'а (для systemd — через `EnvironmentFile`).
+Если рядом установлен pi и ключ хранится в его auth-хранилище (`pi auth login openai --api-key`),
+дублировать ключ не нужно — `stt_cmd` может брать его оттуда:
+`OPENAI_API_KEY="$(pi auth print-api-key --provider openai)" exec python3 …/stt-openai.py`.
 Модель — `TG_STT_MODEL` (по умолчанию `whisper-1`), язык — `TG_STT_LANG` (необязательно,
 например `ru`). Цена Whisper — около $0.006 за минуту аудио, лимит файла — 25 МБ.
 Хук получает аудио в stdin, путь к временному файлу — в `TG_VOICE_FILE`, длительность
