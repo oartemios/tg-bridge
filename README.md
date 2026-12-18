@@ -97,6 +97,11 @@ OpenAI Whisper API — `examples/stt-openai.py`:
 "stt_cmd": "python3 ~/.local/share/tg-bridge/examples/stt-openai.py"
 ```
 
+Мастер `tg setup` умеет включить голосовые сам: после проверки канала он спросит про
+расшифровку (неинтерактивно — `tg setup --stt` возьмёт `OPENAI_API_KEY` из окружения,
+или `tg setup --stt-key KEY`). Ключ сохранится в `~/.config/tg-bridge/stt.env` с правами 600,
+а в конфиг мастер пропишет готовый `stt_cmd`, который его подключает.
+
 Нужен ключ `OPENAI_API_KEY` в окружении watcher'а (для systemd — через `EnvironmentFile`).
 Модель — `TG_STT_MODEL` (по умолчанию `whisper-1`), язык — `TG_STT_LANG` (необязательно,
 например `ru`). Цена Whisper — около $0.006 за минуту аудио, лимит файла — 25 МБ.
