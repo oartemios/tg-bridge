@@ -125,6 +125,7 @@ curl -fsSL https://raw.githubusercontent.com/oartemios/tg-bridge/main/install.sh
 | `build.sh` | сборка архива релиза в `dist/` |
 | `test.sh` | проверки: синтаксис, версия, архив, установка в песочный HOME |
 | `.github/workflows/` | CI (Linux/macOS) и релиз по тегу `v*` |
+| `AGENTS.md` | правила разработки: ветки + PR, защищённый main, релизы |
 
 ## Версия и сборка архива
 
@@ -146,6 +147,8 @@ sh build.sh
 Проверки перед коммитом: `sh test.sh` (те же гоняет CI на Linux и macOS при пуше в main
 и на pull request).
 
-Выпуск версии: поднять `VERSION` в `bin/tg`, закоммитить, поставить тег `v<версия>`
+Разработка — через ветки и pull request, `main` защищён (правила: [AGENTS.md](AGENTS.md)).
+
+Выпуск версии: поднять `VERSION` в `bin/tg`, смержить PR, поставить тег `v<версия>`
 и запушить его (`git push origin v<версия>`). GitHub Actions прогонит проверки, соберёт
 архив и приложит его с контрольной суммой к GitHub Release. Локальная сборка — `sh build.sh`.
