@@ -83,9 +83,29 @@ def watch_loop():
     import subprocess
     need()
     term = json.loads(WATCH.read_text())["terminal"]
+    def deliver(text):
+        try:
+            r = subprocess.run(["hc", "send", term, f"[tg от владельца] {text}"],
+                               capture_output=True, timeout=60, text=True)
+        except Exception as e:
+            print(f"watch: hc send error: {e}", flush=True)
+            return False
+        if r.returncode != 0:
+            print(f"watch: hc send failed rc={r.returncode}: {(r.stderr or r.stdout).strip()}", flush=True)
+            return False
+        return True
     while True:
         try:
-            offset = json.loads(STATE.read_text()).get("offset", 0) if STATE.exists() else 0
+            st = json.loads(STATE.read_text()) if STATE.exists() else {}
+            offset, pending = st.get("offset", 0), st.get("pending", [])
+            if pending:
+                left = []
+                for text in pending:
+                    if deliver(text):
+                        print(f"watch: из очереди доставлено: {text[:60]}", flush=True)
+                    else:
+                        left.append(text)
+                pending = left
             updates = api("getUpdates", offset=offset + 1, timeout=30, allowed_updates=["message"])
             for u in updates:
                 m = u.get("message") or {}
@@ -93,10 +113,11 @@ def watch_loop():
                 offset = max(offset, u["update_id"])
                 if c.get("id") == CFG["chat_id"]:
                     text = m.get("text", "<non-text>")
-                    subprocess.run(["hc", "send", term, f"[tg от владельца] {text}"],
-                                   capture_output=True, timeout=60)
-            if updates:
-                STATE.write_text(json.dumps({"offset": offset}) + "\n"); STATE.chmod(0o600)
+                    print(f"watch: recv {u['update_id']} {time.strftime('%F %T')}: {text}", flush=True)
+                    if not deliver(text):
+                        pending.append(text)
+            if updates or pending != st.get("pending", []):
+                STATE.write_text(json.dumps({"offset": offset, "pending": pending}) + "\n"); STATE.chmod(0o600)
         except Exception as e:
             print(f"watch: {e}", flush=True)
             time.sleep(5)
@@ -110,6 +131,13 @@ def watch(argv):
             sys.exit("tg watch: нет HC_TERMINAL_ID — запускать из терминала Herdr")
         if WATCH.exists() and _alive(json.loads(WATCH.read_text())["pid"]):
             sys.exit("tg watch: уже запущен")
+        r = subprocess.run(["hc", "get", term, "--json"], capture_output=True, text=True)
+        try:
+            state = json.loads(r.stdout).get("state")
+        except ValueError:
+            state = None
+        if state != "live":
+            sys.exit(f"tg watch: терминал {term} не жив (state={state}) — запускай из активного терминала")
         log = open(LOG, "ab")
         proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "watch-loop"],
                                 start_new_session=True, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
@@ -131,7 +159,9 @@ def watch(argv):
     else:
         if WATCH.exists() and _alive(json.loads(WATCH.read_text())["pid"]):
             w = json.loads(WATCH.read_text())
-            print(f"watch alive pid {w['pid']} → {w['terminal']}")
+            st = json.loads(STATE.read_text()) if STATE.exists() else {}
+            n = len(st.get("pending", []))
+            print(f"watch alive pid {w['pid']} → {w['terminal']}" + (f", недоставленных в очереди: {n}" if n else ""))
         else:
             print("watch not running")
 
