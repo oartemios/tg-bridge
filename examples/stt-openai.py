@@ -4,6 +4,8 @@
 Подключение: в ~/.config/tg-bridge/config.json добавьте
   "stt_cmd": "python3 ~/.local/share/tg-bridge/examples/stt-openai.py"
 Ключ: переменная окружения OPENAI_API_KEY (для systemd — в EnvironmentFile).
+Если ключ хранится в auth-хранилище pi, дубль не нужен — оберните вызов:
+  OPENAI_API_KEY="$(pi auth print-api-key --provider openai)" exec python3 stt-openai.py
 Модель: TG_STT_MODEL (по умолчанию whisper-1), язык: TG_STT_LANG (необязательно, напр. ru).
 
 Вход: байты аудио в stdin; путь к тому же файлу — в TG_VOICE_FILE. Выход: текст в stdout.
