@@ -46,5 +46,6 @@ chmod 700 ~/.config/tg-bridge
 if [ ! -e ~/.config/tg-bridge/config.example.json ]; then
   cp "$HERE/config.example.json" ~/.config/tg-bridge/config.example.json
 fi
-echo "готово: ~/.local/bin/tg, скилл telegram-bot в обнаруженных харнесах, пример конфига"
+VER="$("$HOME/.local/bin/tg" version 2>/dev/null || echo "tg (версия неизвестна)")"
+echo "готово: $VER в ~/.local/bin/tg, скилл telegram-bot в обнаруженных харнесах, пример конфига"
 echo "настройка: токен BotFather + chat id в ~/.config/tg-bridge/config.json (600), см. README"

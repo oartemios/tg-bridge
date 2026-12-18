@@ -15,6 +15,7 @@ terminal; `tg send`/`tg read` work even outside Herdr. Config `~/.config/tg-brid
 - `tg read [--wait S]` — new incoming messages, long-polls up to S seconds; offset persisted in
   `~/.config/tg-bridge/state.json`, so no duplicates. Telegram keeps updates ~24 h.
 - `tg me` — bot identity and owner chat id (health check).
+- `tg version` — installed channel version.
 
 ## Receiving
 - **Watcher (preferred in a Herdr terminal):** `tg watch start` daemonizes a long-poll loop that
