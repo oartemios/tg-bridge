@@ -1,0 +1,39 @@
+# Демон tg-bridge для облачной VM: watcher в foreground под надзором systemd.
+# Полная инструкция и модель безопасности: docs/cloud-agent.md.
+#
+# Подготовка (от root), домашний каталог сервиса — /var/lib/tg-bridge:
+#   useradd --system --create-home --home-dir /var/lib/tg-bridge --shell /usr/sbin/nologin tgbridge
+#   sudo -u tgbridge HOME=/var/lib/tg-bridge sh -c 'curl -fsSL https://raw.githubusercontent.com/oartemios/tg-bridge/main/install.sh | sh'
+#   sudo -u tgbridge HOME=/var/lib/tg-bridge /var/lib/tg-bridge/.local/bin/tg setup
+#   (установить pi и ключ провайдера, прописать deliver_cmd — см. docs/cloud-agent.md)
+#   cp examples/tg-bridge-watch.service /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now tg-bridge-watch
+[Unit]
+Description=tg-bridge watcher: Telegram -> агент (хук deliver_cmd)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=tgbridge
+Group=tgbridge
+Environment=HOME=/var/lib/tg-bridge
+Environment=PATH=/var/lib/tg-bridge/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/var/lib/tg-bridge/.local/bin/tg watch-loop
+Restart=on-failure
+RestartSec=10
+
+# Песочница: писать можно только в свой домашний каталог, остальная система read-only.
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/tg-bridge
+ProtectHome=tmpfs
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+# Лимиты, чтобы взбесившийся агент не съел сервер
+MemoryMax=1500M
+CPUQuota=150%
+
+[Install]
+WantedBy=multi-user.target

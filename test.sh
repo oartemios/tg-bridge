@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 say() { printf '\n== %s\n' "$*"; }
 
 say "синтаксис"
-python3 -m py_compile bin/tg
+python3 -m py_compile bin/tg examples/pi-bridge.py
 for f in install.sh build.sh test.sh; do sh -n "$f"; done
 
 say "версия"
@@ -44,4 +44,36 @@ SB="$(mktemp -d)"
 [ "$("$SB/.local/bin/tg" version)" = "tg-bridge $V" ]
 [ -f "$SB/.config/tg-bridge/config.example.json" ]
 rm -rf "$T" "$SB"
+say "хук доставки (deliver_cmd)"
+SB="$(mktemp -d)"
+mkdir -p "$SB/tg-bridge"
+HOOK="$SB/hook.sh"
+printf '#!/bin/sh\ncat > "%s/got.txt"\n' "$SB" > "$HOOK"
+chmod +x "$HOOK"
+printf '{"token":"x","chat_id":1,"deliver_cmd":"%s"}\n' "$HOOK" > "$SB/tg-bridge/config.json"
+# успешная доставка: текст сообщения должен прийти в stdin хука
+XDG_CONFIG_HOME="$SB" python3 - "$SB" <<'PYEOF'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("tg", "bin/tg")
+spec = importlib.util.spec_from_loader("tg", loader)
+m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+assert m._deliver("привет из теста") is True
+assert open(sys.argv[1] + "/got.txt").read() == "привет из теста"
+PYEOF
+# отказ хука: доставка не удалась (watcher оставит сообщение в очереди)
+printf '{"token":"x","chat_id":1,"deliver_cmd":"exit 3"}\n' > "$SB/tg-bridge/config.json"
+XDG_CONFIG_HOME="$SB" python3 - <<'PYEOF'
+import importlib.machinery, importlib.util
+loader = importlib.machinery.SourceFileLoader("tg", "bin/tg")
+spec = importlib.util.spec_from_loader("tg", loader)
+m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+assert m._deliver("ещё раз") is False
+PYEOF
+# без хука и без Herdr запуск watcher обязан отказывать (прежнее поведение)
+printf '{"token":"x","chat_id":1}\n' > "$SB/tg-bridge/config.json"
+if XDG_CONFIG_HOME="$SB" HC_TERMINAL_ID='' python3 bin/tg watch start >/dev/null 2>&1; then
+  echo "test: watch start без Herdr и без deliver_cmd должен отказывать" >&2; exit 1
+fi
+rm -rf "$SB"
+
 say "OK"

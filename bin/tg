@@ -2,7 +2,7 @@
 """TG-канал личного бота: send/read/watch/me. Конфиг: ~/.config/tg-bridge/config.json (600)."""
 import json, os, sys, time, urllib.error, urllib.request, urllib.parse
 
-VERSION = "0.1.0"  # единственный источник версии: build.sh берёт отсюда, install.sh показывает через `tg version`
+VERSION = "0.2.0"  # единственный источник версии: build.sh берёт отсюда, install.sh показывает через `tg version`
 if len(sys.argv) > 1 and sys.argv[1] in ("version", "--version"):  # до чтения конфига: версия работает всегда
     print(f"tg-bridge {VERSION}"); sys.exit(0)
 from pathlib import Path
@@ -121,25 +121,40 @@ def _term_ready(term):
         return False, f"в терминале нет агента (foreground={fg or 'пусто'})"
     return True, fg
 
-def watch_loop():
+def _deliver(text):
+    """Доставить сообщение агенту. Если в конфиге задан deliver_cmd — это хук доставки:
+    текст сообщения уходит в stdin команды, код выхода 0 = доставлено, иначе очередь и повтор.
+    Без хука — прежнее поведение: доставка в терминал Herdr через hc send."""
     import subprocess
-    need()
-    term = json.loads(WATCH.read_text())["terminal"]
-    def deliver(text):
-        ok, why = _term_ready(term)
-        if not ok:
-            print(f"watch: доставка невозможна: {why} — сообщение в очереди", flush=True)
-            return False
+    hook = (CFG or {}).get("deliver_cmd")
+    if hook:
         try:
-            r = subprocess.run(["hc", "send", term, f"[tg от владельца] {text}"],
-                               capture_output=True, timeout=60, text=True)
+            r = subprocess.run(hook, shell=True, input=text, capture_output=True, text=True, timeout=900)
         except Exception as e:
-            print(f"watch: hc send error: {e}", flush=True)
+            print(f"watch: ошибка хука доставки: {e}", flush=True)
             return False
         if r.returncode != 0:
-            print(f"watch: hc send failed rc={r.returncode}: {(r.stderr or r.stdout).strip()}", flush=True)
+            print(f"watch: хук доставки rc={r.returncode}: {(r.stderr or r.stdout).strip()[:300]}", flush=True)
             return False
         return True
+    term = json.loads(WATCH.read_text())["terminal"]
+    ok, why = _term_ready(term)
+    if not ok:
+        print(f"watch: доставка невозможна: {why} — сообщение в очереди", flush=True)
+        return False
+    try:
+        r = subprocess.run(["hc", "send", term, f"[tg от владельца] {text}"],
+                           capture_output=True, timeout=60, text=True)
+    except Exception as e:
+        print(f"watch: hc send error: {e}", flush=True)
+        return False
+    if r.returncode != 0:
+        print(f"watch: hc send failed rc={r.returncode}: {(r.stderr or r.stdout).strip()}", flush=True)
+        return False
+    return True
+
+def watch_loop():
+    need()
     while True:
         try:
             st = json.loads(STATE.read_text()) if STATE.exists() else {}
@@ -147,7 +162,7 @@ def watch_loop():
             if pending:
                 left = []
                 for text in pending:
-                    if deliver(text):
+                    if _deliver(text):
                         print(f"watch: из очереди доставлено: {text[:60]}", flush=True)
                     else:
                         left.append(text)
@@ -160,7 +175,7 @@ def watch_loop():
                 if c.get("id") == CFG["chat_id"]:
                     text = msg_text(m, st.setdefault("seen", []))
                     print(f"watch: recv {u['update_id']} {time.strftime('%F %T')}: {text}", flush=True)
-                    if not deliver(text):
+                    if not _deliver(text):
                         pending.append(text)
             if updates or pending != st.get("pending", []):
                 st["offset"], st["pending"] = offset, pending
@@ -173,19 +188,23 @@ def watch(argv):
     import signal, subprocess
     sub = argv[0] if argv else "status"
     if sub == "start":
-        term = os.environ.get("HC_TERMINAL_ID")
-        if not term:
-            sys.exit("tg watch: нет HC_TERMINAL_ID — запускать из терминала Herdr")
+        need()
         if WATCH.exists() and _alive(json.loads(WATCH.read_text())["pid"]):
             sys.exit("tg watch: уже запущен")
-        ok, why = _term_ready(term)
-        if not ok:
-            sys.exit(f"tg watch: {why} — запускай из терминала с живым агентом")
+        hook = CFG.get("deliver_cmd")
+        term = None
+        if not hook:
+            term = os.environ.get("HC_TERMINAL_ID")
+            if not term:
+                sys.exit("tg watch: нет HC_TERMINAL_ID — запускать из терминала Herdr (или настрой deliver_cmd в конфиге)")
+            ok, why = _term_ready(term)
+            if not ok:
+                sys.exit(f"tg watch: {why} — запускай из терминала с живым агентом")
         log = open(LOG, "ab")
         proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "watch-loop"],
                                 start_new_session=True, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
-        WATCH.write_text(json.dumps({"pid": proc.pid, "terminal": term}) + "\n"); WATCH.chmod(0o600)
-        print(f"watch started pid {proc.pid} → {term}")
+        WATCH.write_text(json.dumps({"pid": proc.pid, "terminal": term, "hook": hook}) + "\n"); WATCH.chmod(0o600)
+        print(f"watch started pid {proc.pid} → {term or 'хук: ' + hook}")
     elif sub == "stop":
         if WATCH.exists():
             pid = json.loads(WATCH.read_text())["pid"]
@@ -204,7 +223,8 @@ def watch(argv):
             w = json.loads(WATCH.read_text())
             st = json.loads(STATE.read_text()) if STATE.exists() else {}
             n = len(st.get("pending", []))
-            print(f"watch alive pid {w['pid']} → {w['terminal']}" + (f", недоставленных в очереди: {n}" if n else ""))
+            target = w.get("terminal") or ("хук: " + str(w.get("hook")))
+            print(f"watch alive pid {w['pid']} → {target}" + (f", недоставленных в очереди: {n}" if n else ""))
         else:
             print("watch not running")
 
@@ -216,6 +236,7 @@ def _alive(pid):
         return False
 
 def setup(argv):
+    global CFG
     token = chat_id = None
     if "--token" in argv:
         token = argv[argv.index("--token") + 1]
@@ -245,14 +266,16 @@ def setup(argv):
         STATE.write_text(json.dumps({"offset": seen}) + "\n"); STATE.chmod(0o600)
     CFG_DIR.mkdir(parents=True, exist_ok=True); CFG_DIR.chmod(0o700)
     cfg_path = CFG_DIR / "config.json"
-    cfg_path.write_text(json.dumps({"token": token, "chat_id": chat_id}, indent=1) + "\n")
+    cfg = dict(CFG or {})
+    cfg.update({"token": token, "chat_id": chat_id})
+    cfg_path.write_text(json.dumps(cfg, indent=1) + "\n")
     cfg_path.chmod(0o600)
-    global CFG
-    CFG = {"token": token, "chat_id": chat_id}
+    CFG = cfg
     api("sendMessage", chat_id=chat_id, text="tg-bridge настроен: канал работает.", disable_web_page_preview="true")
     print("Настройки записаны с закрытыми правами. Проверь Telegram на своём устройстве: должно прийти сообщение «tg-bridge настроен: канал работает».")
     if os.environ.get("HC_TERMINAL_ID") and input("Запустить наблюдателя? Он будет сам передавать твои сообщения агенту в сессию [y/N]: ").strip().lower() == "y":
         watch(["start"])
 
-cmd = sys.argv[1] if len(sys.argv) > 1 else "me"
-{"send": send, "read": read, "me": me, "watch": watch, "watch-loop": lambda _: watch_loop(), "setup": setup}.get(cmd, lambda _: sys.exit(f"tg: неизвестная команда {cmd}"))(sys.argv[2:])
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "me"
+    {"send": send, "read": read, "me": me, "watch": watch, "watch-loop": lambda _: watch_loop(), "setup": setup}.get(cmd, lambda _: sys.exit(f"tg: неизвестная команда {cmd}"))(sys.argv[2:])
