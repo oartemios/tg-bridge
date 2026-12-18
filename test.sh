@@ -71,7 +71,7 @@ assert m._deliver("ещё раз") is False
 PYEOF
 # без хука и без Herdr запуск watcher обязан отказывать (прежнее поведение)
 printf '{"token":"x","chat_id":1}\n' > "$SB/tg-bridge/config.json"
-if XDG_CONFIG_HOME="$SB" HC_TERMINAL_ID= python3 bin/tg watch start >/dev/null 2>&1; then
+if XDG_CONFIG_HOME="$SB" HC_TERMINAL_ID='' python3 bin/tg watch start >/dev/null 2>&1; then
   echo "test: watch start без Herdr и без deliver_cmd должен отказывать" >&2; exit 1
 fi
 rm -rf "$SB"
