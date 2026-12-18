@@ -150,11 +150,11 @@ def setup(argv):
         chat_id = int(argv[argv.index("--chat-id") + 1])
     wait = int(argv[argv.index("--wait") + 1]) if "--wait" in argv else 120
     if not token:
-        token = input("Токен бота из @BotFather (скопируй с любого устройства с Telegram): ").strip()
+        token = input("Вставь токен, который прислал @BotFather при создании бота (копируется с любого устройства с Telegram): ").strip()
     bot = api("getMe", token=token)
-    print(f"Бот: @{bot['username']} ({bot['first_name']})")
+    print(f"Бот найден: @{bot['username']} ({bot['first_name']}).")
     if not chat_id:
-        print(f"Шаг на устройстве с Telegram: открой https://t.me/{bot['username']} и нажми /start или напиши любое сообщение.\nЭтот компьютер ждёт до {wait} с…")
+        print(f"Теперь на устройстве с Telegram: открой https://t.me/{bot['username']} и нажми «Старт» или напиши боту любое сообщение — это разрешение на переписку.\nКомпьютер ждёт твоё сообщение до {wait} секунд…")
         deadline = time.time() + wait
         seen = 0
         while time.time() < deadline and not chat_id:
@@ -163,7 +163,7 @@ def setup(argv):
                 c = (u.get("message") or {}).get("chat") or {}
                 if c.get("type") == "private":
                     chat_id = c["id"]
-                    print(f"Диалог найден: chat id {chat_id} ({c.get('username') or c.get('first_name')})")
+                    print(f"Сообщение получено, диалог определён: {c.get('username') or c.get('first_name')} (номер {chat_id}).")
                     break
             if not chat_id:
                 time.sleep(2)
@@ -177,8 +177,8 @@ def setup(argv):
     global CFG
     CFG = {"token": token, "chat_id": chat_id}
     api("sendMessage", chat_id=chat_id, text="tg-bridge настроен: канал работает.", disable_web_page_preview="true")
-    print("Конфиг записан (600). Проверь Telegram на своём устройстве: тестовое сообщение должно прийти push'ем.")
-    if os.environ.get("HC_TERMINAL_ID") and input("Запустить watcher (доставка входящих в сессию)? [y/N] ").strip().lower() == "y":
+    print("Настройки записаны с закрытыми правами. Проверь Telegram на своём устройстве: должно прийти сообщение «tg-bridge настроен: канал работает».")
+    if os.environ.get("HC_TERMINAL_ID") and input("Запустить наблюдателя? Он будет сам передавать твои сообщения агенту в сессию [y/N]: ").strip().lower() == "y":
         watch(["start"])
 
 cmd = sys.argv[1] if len(sys.argv) > 1 else "me"
