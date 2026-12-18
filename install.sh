@@ -36,6 +36,11 @@ for root in "$HOME/.freehand" "$HOME/.claude" "$HOME/.config/opencode" "$HOME/.c
     cp "$HERE/SKILL.md" "$root/skills/telegram-bot/SKILL.md"
   fi
 done
+# grok (superagent-ai/grok-cli): конфиг в ~/.grok, скиллы читает из ~/.agents/skills
+if [ -d "$HOME/.grok" ] || command -v grok >/dev/null 2>&1; then
+  mkdir -p "$HOME/.agents/skills/telegram-bot"
+  cp "$HERE/SKILL.md" "$HOME/.agents/skills/telegram-bot/SKILL.md"
+fi
 mkdir -p ~/.config/tg-bridge
 chmod 700 ~/.config/tg-bridge
 if [ ! -e ~/.config/tg-bridge/config.example.json ]; then

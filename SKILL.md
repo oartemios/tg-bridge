@@ -5,7 +5,7 @@ description: "Send and receive Telegram DMs through the user's personal bot via 
 
 # Telegram via the personal bot
 
-Harness-agnostic: any agent harness (Freehand, Claude Code, opencode, Codex, …) in a Herdr
+Harness-agnostic: any agent harness (Freehand, Claude Code, opencode, Codex, grok, …) in a Herdr
 terminal; `tg send`/`tg read` work even outside Herdr. Config `~/.config/tg-bridge/config.json`
 (mode 600): `token`, `chat_id`. **Never print, echo, commit or send the token anywhere.**
 
