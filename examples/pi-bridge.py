@@ -33,6 +33,10 @@
   TG_CHAT_ID       чат-источник (ставит watcher); не задан или равен chat_id
                    владельца — владелец, иначе отдельный чат семьи: своя сессия,
                    каталог TG_PI_DIR/chats/<id> и свои фоновые задачи
+  TG_PI_FAMILY_TOOLS  инструменты pi для семейных чатов (по умолчанию
+                   read,grep,find,ls — семья по умолчанию read-only, без
+                   bash/edit/write; пустое значение — без ограничения, полные
+                   инструменты); у владельца инструменты полные всегда
 Ключ провайдера LLM — в окружении (например OPENAI_API_KEY) или `pi auth login`.
 
 Регистрация меню команд у бота: pi-bridge.py --register-commands
@@ -54,6 +58,7 @@ TG = os.environ.get("TG_BIN", "tg")
 MODEL = os.environ.get("TG_PI_MODEL", "openai/gpt-4.1")
 MAX_MODEL = os.environ.get("TG_PI_MAX_MODEL", "qwen-token-plan/qwen4-max")
 MAX_TASKS = int(os.environ.get("TG_PI_MAX_TASKS", "2"))
+FAMILY_TOOLS = os.environ.get("TG_PI_FAMILY_TOOLS", "read,grep,find,ls").strip()
 MAIN_TIMEOUT = 780
 TASK_TIMEOUT = 3600
 
@@ -102,7 +107,8 @@ HELP = (
     "/max <текст> — разовый запрос флагманской моделью\n"
     "/invite [часы|list|revoke КОД] — пригласить человека (только владелец)\n"
     "Обычный текст — вопрос ассистенту.\n"
-    "У каждого чата своя сессия, каталог и фоновые задачи."
+    "У каждого чата своя сессия, каталог и фоновые задачи.\n"
+    "Семейные чаты работают в read-only режиме (read,grep,find,ls; TG_PI_FAMILY_TOOLS)."
 )
 
 def load_state():
@@ -162,9 +168,11 @@ def is_transient(err):
     e = (err or "").lower()
     return any(s in e for s in TRANSIENT_ERRORS)
 
-def run_pi(message, model, session, cwd, timeout):
-    cmd = [PI, "-p", "--session-id", session, "--model", model,
-           "--append-system-prompt", SYSTEM, "--", f"{PREFIX} {message}"]
+def run_pi(message, model, session, cwd, timeout, tools=None):
+    cmd = [PI, "-p", "--session-id", session, "--model", model]
+    if tools:
+        cmd += ["--tools", tools]
+    cmd += ["--append-system-prompt", SYSTEM, "--", f"{PREFIX} {message}"]
     delays = (5, 15)  # паузы перед 2-й и 3-й попытками; всего до 3 попыток
     for attempt in range(len(delays) + 1):
         try:
@@ -233,7 +241,9 @@ def cmd_status(st):
     except (FileNotFoundError, ValueError):
         pending = 0
     rt = [t for t in running_tasks() if _task_visible(t)]
+    tools_line = f"Инструменты: {FAMILY_TOOLS}" if IS_FAMILY else "Инструменты: полные"
     lines = [f"Модель: {model_with_think(st)}", f"Флагман (/max): {MAX_MODEL}",
+             tools_line,
              f"Аптайм сервера: {uptime()}", f"Очередь watcher: {pending}",
              f"Фоновых задач выполняется: {len(rt)}"]
     for t in rt:
@@ -258,7 +268,8 @@ def spawn_task(st, text):
         return f"Уже выполняется {len(rt)} задач (лимит {MAX_TASKS}). Дождись или /stop N."
     n = max([int(f.stem) for f in TASKS.glob("*.json")] or [0]) + 1 if TASKS.exists() else 1
     t = {"id": n, "text": text, "status": "running", "started": time.time(),
-         "model": model_with_think(st), "pid": None, "chat": CHAT}
+         "model": model_with_think(st), "pid": None, "chat": CHAT,
+         "tools": FAMILY_TOOLS if IS_FAMILY else None}
     TASKS.mkdir(parents=True, exist_ok=True)
     log = open(TASKS / f"{n}.log", "ab")
     p = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--run-task", str(n)],
@@ -286,8 +297,10 @@ def run_task(n):
     cwd.mkdir(parents=True, exist_ok=True)
     session = str(uuid.uuid5(uuid.NAMESPACE_URL, f"tg-bridge/pi-task-{n}"))
     prefix = "[tg от члена семьи]" if t.get("chat") is not None else "[tg от владельца]"
-    cmd = [PI, "-p", "--session-id", session, "--model", t["model"],
-           "--append-system-prompt", SYSTEM, "--", f"{prefix} {t['text']}"]
+    cmd = [PI, "-p", "--session-id", session, "--model", t["model"]]
+    if t.get("tools"):
+        cmd += ["--tools", t["tools"]]
+    cmd += ["--append-system-prompt", SYSTEM, "--", f"{prefix} {t['text']}"]
     child = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         out, err = child.communicate(timeout=TASK_TIMEOUT)
@@ -411,13 +424,15 @@ def main():
         if cmd == "/max":
             if not arg:
                 sys.exit(tg_send("Использование: /max <текст запроса>"))
-            rc, out, err = run_pi(arg, MAX_MODEL, main_session(st), chat_cwd(), MAIN_TIMEOUT)
+            rc, out, err = run_pi(arg, MAX_MODEL, main_session(st), chat_cwd(), MAIN_TIMEOUT,
+                                  FAMILY_TOOLS if IS_FAMILY else None)
             if rc != 0 or not out:
                 sys.stderr.write(err[-500:])
                 sys.exit(rc or 1)
             sys.exit(tg_send(out))
         sys.exit(tg_send(f"Неизвестная команда {cmd}. Список: /help"))
-    rc, out, err = run_pi(text, model_with_think(st), main_session(st), chat_cwd(), MAIN_TIMEOUT)
+    rc, out, err = run_pi(text, model_with_think(st), main_session(st), chat_cwd(), MAIN_TIMEOUT,
+                          FAMILY_TOOLS if IS_FAMILY else None)
     if rc != 0 or not out:
         sys.stderr.write((err or "пустой ответ")[-500:])
         sys.exit(rc or 1)
