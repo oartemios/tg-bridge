@@ -19,6 +19,7 @@
   /tasks           список фоновых задач
   /stop [N|all]    остановить фоновую задачу
   /max <текст>     разовый запрос флагманской моделью (TG_PI_MAX_MODEL)
+  /invite [часы|list|revoke КОД]  приглашение для нового человека (только владелец)
 Обычный текст — основная модель (TG_PI_MODEL).
 
 Настройка через переменные окружения:
@@ -99,6 +100,7 @@ HELP = (
     "/tasks — список фоновых задач\n"
     "/stop [N|all] — остановить задачу\n"
     "/max <текст> — разовый запрос флагманской моделью\n"
+    "/invite [часы|list|revoke КОД] — пригласить человека (только владелец)\n"
     "Обычный текст — вопрос ассистенту.\n"
     "У каждого чата своя сессия, каталог и фоновые задачи."
 )
@@ -325,6 +327,27 @@ def cmd_stop(st, arg):
             pass
     return "Останавливаю: " + ", ".join(f"#{t['id']}" for t in targets)
 
+def cmd_invite(arg):
+    """Приглашения из Telegram: /invite [часы|list|revoke КОД]. Только владелец;
+    вызывает CLI `tg invite`, код приходит ответным сообщением в чат владельца."""
+    if IS_FAMILY:
+        return "Команда /invite доступна только владельцу."
+    parts = arg.split()
+    if not parts:
+        cmd = [TG, "invite"]
+    elif parts[0].lower() == "list":
+        cmd = [TG, "invite", "list"]
+    elif parts[0].lower() == "revoke":
+        if len(parts) < 2:
+            return "Использование: /invite revoke КОД"
+        cmd = [TG, "invite", "revoke", parts[1]]
+    elif parts[0].isdigit() and len(parts) == 1:
+        cmd = [TG, "invite", "--ttl", parts[0]]
+    else:
+        return "Использование: /invite [часы|list|revoke КОД]"
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    return (r.stdout or r.stderr).strip() or f"tg invite: код выхода {r.returncode}"
+
 def register_commands():
     import urllib.request, urllib.parse
     cfg_dir = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "tg-bridge"
@@ -338,6 +361,7 @@ def register_commands():
         {"command": "tasks", "description": "Список фоновых задач"},
         {"command": "stop", "description": "Остановить задачу: /stop N | all"},
         {"command": "max", "description": "Флагманская модель: /max <текст>"},
+        {"command": "invite", "description": "Пригласить человека (только владелец)"},
     ]
     data = urllib.parse.urlencode({"commands": json.dumps(commands, ensure_ascii=False)}).encode()
     with urllib.request.urlopen(f"https://api.telegram.org/bot{token}/setMyCommands", data=data, timeout=30) as r:
@@ -382,6 +406,8 @@ def main():
             sys.exit(tg_send(cmd_tasks()))
         if cmd == "/stop":
             sys.exit(tg_send(cmd_stop(st, arg)))
+        if cmd == "/invite":
+            sys.exit(tg_send(cmd_invite(arg)))
         if cmd == "/max":
             if not arg:
                 sys.exit(tg_send("Использование: /max <текст запроса>"))
