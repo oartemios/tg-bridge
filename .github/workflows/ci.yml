@@ -29,7 +29,7 @@ jobs:
         run: sh test.sh
       - name: shellcheck
         if: matrix.os == 'ubuntu-latest'
-        run: shellcheck -s sh install.sh build.sh test.sh
+        run: shellcheck -s sh install.sh build.sh test.sh tests/*.sh
       - name: Артефакт сборки
         if: matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v7
