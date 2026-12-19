@@ -364,4 +364,322 @@ assert "stt-openai.py" in out.getvalue() and "sk-test" not in out.getvalue(), ou
 PYEOF
 rm -rf "$SB"
 
+say "семейный доступ и ретраи (bin/tg)"
+SB="$(mktemp -d)"
+mkdir -p "$SB/tg-bridge"
+HOOK="$SB/hook.sh"
+cat > "$HOOK" <<STUB
+#!/bin/sh
+cat > "$SB/got.txt"
+printf '%s' "\$TG_CHAT_ID" > "$SB/chat.txt"
+STUB
+chmod +x "$HOOK"
+printf '{"token":"x","chat_id":1,"allowed_chats":[2,3],"deliver_cmd":"%s"}\n' "$HOOK" > "$SB/tg-bridge/config.json"
+# _chat_allowed и TG_CHAT_ID в env хука доставки
+XDG_CONFIG_HOME="$SB" python3 - "$SB" <<'PYEOF'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("tg", "bin/tg")
+spec = importlib.util.spec_from_loader("tg", loader)
+m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+SB = sys.argv[1]
+assert m._chat_allowed(1) is True
+assert m._chat_allowed(2) is True and m._chat_allowed(3) is True
+assert m._chat_allowed(99) is False and m._chat_allowed(None) is False
+assert m._deliver("семейное сообщение", 2) is True
+assert open(SB + "/got.txt").read() == "семейное сообщение"
+assert open(SB + "/chat.txt").read() == "2", open(SB + "/chat.txt").read()
+assert m._deliver("от владельца") is True
+assert open(SB + "/chat.txt").read() == "1", open(SB + "/chat.txt").read()
+PYEOF
+# pending: старый str-формат = владелец; watch_loop берёт разрешённые чаты, семья в очередь dict
+XDG_CONFIG_HOME="$SB" python3 - "$SB" <<'PYEOF'
+import importlib.machinery, importlib.util, json, sys
+loader = importlib.machinery.SourceFileLoader("tg", "bin/tg")
+spec = importlib.util.spec_from_loader("tg", loader)
+m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+SB = sys.argv[1]
+items = m._pending_items(["старое", {"chat": 2, "text": "новое"}])
+assert items == [{"chat": 1, "text": "старое"}, {"chat": 2, "text": "новое"}], items
+m.STATE.write_text(json.dumps({"offset": 0, "pending": ["из старой очереди"]}))
+delivered = []
+def fake_deliver(text, chat_id=None):
+    delivered.append((chat_id, text))
+    return chat_id != 2
+m._deliver = fake_deliver
+calls = []
+def fake_api(method, **params):
+    calls.append(method)
+    if len(calls) == 1:
+        return [
+            {"update_id": 10, "message": {"message_id": 1, "chat": {"id": 1}, "text": "владелец"}},
+            {"update_id": 11, "message": {"message_id": 2, "chat": {"id": 2}, "text": "семья"}},
+            {"update_id": 12, "message": {"message_id": 3, "chat": {"id": 9}, "text": "чужой"}},
+        ]
+    raise SystemExit
+m.api = fake_api
+try:
+    m.watch_loop()
+except SystemExit:
+    pass
+assert delivered == [(1, "из старой очереди"), (1, "владелец"), (2, "семья"), (2, "семья")], delivered
+st = json.loads(m.STATE.read_text())
+assert st["offset"] == 12, st
+assert st["pending"] == [{"chat": 2, "text": "семья"}], st
+PYEOF
+# без хука семейные сообщения отбрасываются (в очередь не кладутся), владелец — прежний путь Herdr
+printf '{"token":"x","chat_id":1,"allowed_chats":[2]}\n' > "$SB/tg-bridge/config.json"
+XDG_CONFIG_HOME="$SB" python3 - <<'PYEOF'
+import contextlib, importlib.machinery, importlib.util, io
+loader = importlib.machinery.SourceFileLoader("tg", "bin/tg")
+spec = importlib.util.spec_from_loader("tg", loader)
+m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    ok = m._deliver("семейное без хука", 2)
+assert ok is True, ok
+assert "семейные чаты требуют deliver_cmd" in out.getvalue(), out.getvalue()
+PYEOF
+# tg send --chat-id: посторонний чат — ошибка до сети, разрешённый — api с его chat_id, текст без флага
+XDG_CONFIG_HOME="$SB" python3 - <<'PYEOF'
+import importlib.machinery, importlib.util
+loader = importlib.machinery.SourceFileLoader("tg", "bin/tg")
+spec = importlib.util.spec_from_loader("tg", loader)
+m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+calls = []
+def fake_api(method, **params):
+    calls.append((method, params))
+    return {"message_id": 42}
+m.api = fake_api
+try:
+    m.send(["--chat-id", "9", "привет"])
+except SystemExit as e:
+    assert "не разрешён" in str(e), str(e)
+else:
+    raise AssertionError("send в посторонний чат должен отказывать")
+assert calls == [], calls
+m.send(["--chat-id", "2", "привет", "семье"])
+assert len(calls) == 1, calls
+method, params = calls[0]
+assert method == "sendMessage" and params["chat_id"] == 2, params
+assert params["text"] == "привет семье", params
+calls.clear()
+m.send(["владельцу"])
+assert calls[0][1]["chat_id"] == 1, calls
+PYEOF
+# api 429: retry_after из тела, повтор; fallback 5 с и максимум 3 повтора
+XDG_CONFIG_HOME="$SB" python3 - <<'PYEOF'
+import importlib.machinery, importlib.util, io, urllib.error
+loader = importlib.machinery.SourceFileLoader("tg", "bin/tg")
+spec = importlib.util.spec_from_loader("tg", loader)
+m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+class Resp:
+    def __init__(self, payload): self.payload = payload
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+    def read(self): return self.payload
+calls, sleeps = [], []
+def fake_urlopen(url, *a, **kw):
+    calls.append(url)
+    if len(calls) == 1:
+        raise urllib.error.HTTPError(url, 429, "Too Many Requests", {},
+                                     io.BytesIO(b'{"ok":false,"parameters":{"retry_after":0}}'))
+    return Resp(b'{"ok":true,"result":{"message_id":5}}')
+m.urllib.request.urlopen = fake_urlopen
+m.time.sleep = sleeps.append
+assert m.api("sendMessage", chat_id=1, text="hi") == {"message_id": 5}
+assert len(calls) == 2 and sleeps == [0], (calls, sleeps)
+calls.clear(); sleeps.clear()
+def always_429(url, *a, **kw):
+    calls.append(url)
+    raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, io.BytesIO(b'{"ok":false}'))
+m.urllib.request.urlopen = always_429
+try:
+    m.api("sendMessage", chat_id=1, text="hi")
+except urllib.error.HTTPError as e:
+    assert e.code == 429
+else:
+    raise AssertionError("429 после 3 повторов должен пробрасывать ошибку")
+assert len(calls) == 4, len(calls)
+assert sleeps == [5, 5, 5], sleeps
+PYEOF
+rm -rf "$SB"
+
+say "семейный доступ и ретраи (pi-bridge, стабы)"
+SB="$(mktemp -d)"
+mkdir -p "$SB/work" "$SB/work-owner" "$SB/work-owner-id" "$SB/cfg/tg-bridge"
+printf '{"token":"x","chat_id":1,"allowed_chats":[2]}\n' > "$SB/cfg/tg-bridge/config.json"
+cat > "$SB/pi-stub" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$@" > "$STUB_ARGS"
+pwd > "$STUB_CWD"
+echo "ответ стаба"
+STUB
+cat > "$SB/tg-stub" <<'STUB'
+#!/bin/sh
+{
+  printf 'ARGS: %s\n' "$*"
+  cat
+  printf '\n---\n'
+} >> "$STUB_OUT"
+STUB
+chmod +x "$SB/pi-stub" "$SB/tg-stub"
+# семья (TG_CHAT_ID=2): своя сессия uuid5, свой каталог chats/2, ответ через --chat-id 2
+printf 'привет от семьи' | XDG_CONFIG_HOME="$SB/cfg" TG_PI_DIR="$SB/work" TG_BIN="$SB/tg-stub" TG_PI_BIN="$SB/pi-stub" \
+  TG_PI_MODEL="stub/model" TG_CHAT_ID=2 STUB_OUT="$SB/out-family" STUB_ARGS="$SB/args-family" STUB_CWD="$SB/cwd-family" \
+  python3 examples/pi-bridge.py
+grep -q "ARGS: send --chat-id 2 -" "$SB/out-family"
+grep -q "ответ стаба" "$SB/out-family"
+[ "$(cat "$SB/cwd-family")" = "$(cd "$SB/work/chats/2" && pwd -P)" ]
+python3 - "$SB/args-family" <<'PYEOF'
+import sys, uuid
+args = open(sys.argv[1]).read().splitlines()
+assert "[tg от члена семьи] привет от семьи" in args, args
+sid = args[args.index("--session-id") + 1]
+exp = str(uuid.uuid5(uuid.NAMESPACE_URL, "tg-bridge/pi-chat-2"))
+assert sid == exp, (sid, exp)
+PYEOF
+# /think и /new семьи пишут только в st["chats"]["2"], top-level не трогают
+printf '/think medium' | XDG_CONFIG_HOME="$SB/cfg" TG_PI_DIR="$SB/work" TG_BIN="$SB/tg-stub" TG_PI_BIN="$SB/pi-stub" \
+  TG_PI_MODEL="stub/model" TG_CHAT_ID=2 STUB_OUT="$SB/out-family-think" STUB_ARGS="$SB/args-family" STUB_CWD="$SB/cwd-family" \
+  python3 examples/pi-bridge.py
+python3 - "$SB/work/bridge-state.json" <<'PYEOF'
+import json, sys
+st = json.load(open(sys.argv[1]))
+assert st["chats"]["2"]["think"] == "medium", st
+assert "think" not in st and "session" not in st, st
+PYEOF
+printf '/new' | XDG_CONFIG_HOME="$SB/cfg" TG_PI_DIR="$SB/work" TG_BIN="$SB/tg-stub" TG_PI_BIN="$SB/pi-stub" \
+  TG_PI_MODEL="stub/model" TG_CHAT_ID=2 STUB_OUT="$SB/out-family-new" STUB_ARGS="$SB/args-family" STUB_CWD="$SB/cwd-family" \
+  python3 examples/pi-bridge.py
+python3 - "$SB/work/bridge-state.json" <<'PYEOF'
+import json, sys
+st = json.load(open(sys.argv[1]))
+assert st["chats"]["2"]["session"], st
+assert st["chats"]["2"]["think"] == "medium", st
+assert "session" not in st, st
+PYEOF
+# фоновая задача семьи: поле chat=2, результат уходит с --chat-id 2
+printf '/task семейная задача' | XDG_CONFIG_HOME="$SB/cfg" TG_PI_DIR="$SB/work" TG_BIN="$SB/tg-stub" TG_PI_BIN="$SB/pi-stub" \
+  TG_PI_MODEL="stub/model" TG_CHAT_ID=2 STUB_OUT="$SB/out-family-task" STUB_ARGS="$SB/args-task" STUB_CWD="$SB/cwd-task" \
+  python3 examples/pi-bridge.py
+grep -q "Задача #1 принята" "$SB/out-family-task"
+i=0
+while [ "$i" -lt 20 ]; do
+  grep -q "Задача #1 готова" "$SB/out-family-task" && break
+  sleep 0.2; i=$((i+1))
+done
+grep -q "Задача #1 готова" "$SB/out-family-task"
+grep -q "ARGS: send --chat-id 2 -" "$SB/out-family-task"
+grep -q '"chat": "2"' "$SB/work/tasks/1.json"
+# задача владельца в том же TG_PI_DIR: chat=null
+printf '/task задача владельца' | XDG_CONFIG_HOME="$SB/cfg" TG_PI_DIR="$SB/work" TG_BIN="$SB/tg-stub" TG_PI_BIN="$SB/pi-stub" \
+  TG_PI_MODEL="stub/model" TG_CHAT_ID='' STUB_OUT="$SB/out-owner-task" STUB_ARGS="$SB/args-owner-task" STUB_CWD="$SB/cwd-owner-task" \
+  python3 examples/pi-bridge.py
+grep -q "Задача #2 принята" "$SB/out-owner-task"
+i=0
+while [ "$i" -lt 20 ]; do
+  grep -q "Задача #2 готова" "$SB/out-owner-task" && break
+  sleep 0.2; i=$((i+1))
+done
+grep -q "Задача #2 готова" "$SB/out-owner-task"
+grep -q '"chat": null' "$SB/work/tasks/2.json"
+# /tasks: семья видит только свои, владелец — все с пометкой чата
+printf '/tasks' | XDG_CONFIG_HOME="$SB/cfg" TG_PI_DIR="$SB/work" TG_BIN="$SB/tg-stub" TG_PI_BIN="$SB/pi-stub" \
+  TG_PI_MODEL="stub/model" TG_CHAT_ID=2 STUB_OUT="$SB/out-tasks-family" STUB_ARGS="$SB/args-task" STUB_CWD="$SB/cwd-task" \
+  python3 examples/pi-bridge.py
+grep -q "#1" "$SB/out-tasks-family"
+if grep -q "#2" "$SB/out-tasks-family"; then
+  echo "test: семья видит чужую задачу в /tasks" >&2; exit 1
+fi
+printf '/tasks' | XDG_CONFIG_HOME="$SB/cfg" TG_PI_DIR="$SB/work" TG_BIN="$SB/tg-stub" TG_PI_BIN="$SB/pi-stub" \
+  TG_PI_MODEL="stub/model" TG_CHAT_ID='' STUB_OUT="$SB/out-tasks-owner" STUB_ARGS="$SB/args-owner-task" STUB_CWD="$SB/cwd-owner-task" \
+  python3 examples/pi-bridge.py
+grep -q "#1" "$SB/out-tasks-owner" && grep -q "чат 2" "$SB/out-tasks-owner"
+grep -q "#2" "$SB/out-tasks-owner" && grep -q "чат владелец" "$SB/out-tasks-owner"
+# владелец без TG_CHAT_ID: прежний каталог WORKDIR, прежняя сессия, без --chat-id
+printf 'привет от владельца' | XDG_CONFIG_HOME="$SB/cfg" TG_PI_DIR="$SB/work-owner" TG_BIN="$SB/tg-stub" \
+  TG_PI_BIN="$SB/pi-stub" TG_PI_MODEL="stub/model" TG_CHAT_ID='' STUB_OUT="$SB/out-owner" STUB_ARGS="$SB/args-owner" \
+  STUB_CWD="$SB/cwd-owner" python3 examples/pi-bridge.py
+grep -q "ответ стаба" "$SB/out-owner"
+if grep -q -- "--chat-id" "$SB/out-owner"; then
+  echo "test: владелец без TG_CHAT_ID не должен слать --chat-id" >&2; exit 1
+fi
+[ "$(cat "$SB/cwd-owner")" = "$(cd "$SB/work-owner" && pwd -P)" ]
+python3 - "$SB/args-owner" <<'PYEOF'
+import sys, uuid
+args = open(sys.argv[1]).read().splitlines()
+assert "[tg от владельца] привет от владельца" in args, args
+sid = args[args.index("--session-id") + 1]
+exp = str(uuid.uuid5(uuid.NAMESPACE_URL, "tg-bridge/pi-agent"))
+assert sid == exp, (sid, exp)
+PYEOF
+# TG_CHAT_ID = chat_id владельца: всё ещё владелец (WORKDIR, сессия pi-agent), но --chat-id передаётся
+printf 'привет' | XDG_CONFIG_HOME="$SB/cfg" TG_PI_DIR="$SB/work-owner-id" TG_BIN="$SB/tg-stub" \
+  TG_PI_BIN="$SB/pi-stub" TG_PI_MODEL="stub/model" TG_CHAT_ID=1 STUB_OUT="$SB/out-owner-id" \
+  STUB_ARGS="$SB/args-owner-id" STUB_CWD="$SB/cwd-owner-id" python3 examples/pi-bridge.py
+grep -q "ARGS: send --chat-id 1 -" "$SB/out-owner-id"
+[ "$(cat "$SB/cwd-owner-id")" = "$(cd "$SB/work-owner-id" && pwd -P)" ]
+python3 - "$SB/args-owner-id" <<'PYEOF'
+import sys, uuid
+args = open(sys.argv[1]).read().splitlines()
+sid = args[args.index("--session-id") + 1]
+exp = str(uuid.uuid5(uuid.NAMESPACE_URL, "tg-bridge/pi-agent"))
+assert sid == exp, (sid, exp)
+PYEOF
+# ретрай run_pi: временная ошибка (429 rate limit) один раз → пауза 5 с и успех; TimeoutExpired не ретраится
+cat > "$SB/pi-flaky" <<'STUB'
+#!/bin/sh
+if [ ! -f "$STUB_FLAG" ]; then
+  : > "$STUB_FLAG"
+  echo "Error: 429 rate limit exceeded" >&2
+  exit 1
+fi
+echo "ответ после ретрая"
+STUB
+cat > "$SB/pi-always" <<'STUB'
+#!/bin/sh
+echo "503 overloaded, socket hang up" >&2
+exit 1
+STUB
+chmod +x "$SB/pi-flaky" "$SB/pi-always"
+XDG_CONFIG_HOME="$SB/cfg" TG_PI_DIR="$SB/retry" TG_PI_BIN="$SB/pi-flaky" TG_CHAT_ID='' STUB_FLAG="$SB/flaky.flag" \
+  python3 - <<'PYEOF'
+import importlib.machinery, importlib.util, subprocess, types
+loader = importlib.machinery.SourceFileLoader("pi_bridge", "examples/pi-bridge.py")
+spec = importlib.util.spec_from_loader("pi_bridge", loader)
+m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+assert not m.IS_FAMILY and m.CHAT is None
+sleeps = []
+real_time = m.time
+m.time = types.SimpleNamespace(sleep=sleeps.append, time=real_time.time)
+m.WORKDIR.mkdir(parents=True, exist_ok=True)
+rc, out, err = m.run_pi("вопрос", "stub/model", "sess", m.WORKDIR, 30)
+assert rc == 0 and out == "ответ после ретрая", (rc, out, err)
+assert sleeps == [5], sleeps
+calls = []
+def fake_run(*a, **kw):
+    calls.append(1)
+    raise subprocess.TimeoutExpired("pi", 30)
+real_run = m.subprocess.run
+m.subprocess.run = fake_run
+rc, out, err = m.run_pi("вопрос", "stub/model", "sess", m.WORKDIR, 30)
+m.subprocess.run = real_run
+assert rc == 1 and len(calls) == 1 and sleeps == [5], (rc, err, calls, sleeps)
+PYEOF
+# исчерпание 3 попыток: паузы 5 и 15 с, потом ошибка
+XDG_CONFIG_HOME="$SB/cfg" TG_PI_DIR="$SB/retry2" TG_PI_BIN="$SB/pi-always" TG_CHAT_ID='' python3 - <<'PYEOF'
+import importlib.machinery, importlib.util, types
+loader = importlib.machinery.SourceFileLoader("pi_bridge", "examples/pi-bridge.py")
+spec = importlib.util.spec_from_loader("pi_bridge", loader)
+m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+sleeps = []
+real_time = m.time
+m.time = types.SimpleNamespace(sleep=sleeps.append, time=real_time.time)
+m.WORKDIR.mkdir(parents=True, exist_ok=True)
+rc, out, err = m.run_pi("вопрос", "stub/model", "sess", m.WORKDIR, 30)
+assert rc == 1 and "overloaded" in err, (rc, out, err)
+assert sleeps == [5, 15], sleeps
+PYEOF
+rm -rf "$SB"
+
 say "OK"
