@@ -2,7 +2,7 @@
 """TG-канал личного бота: send/read/watch/me. Конфиг: ~/.config/tg-bridge/config.json (600)."""
 import json, os, sys, time, urllib.error, urllib.request, urllib.parse
 
-VERSION = "0.5.0"  # единственный источник версии: build.sh берёт отсюда, install.sh показывает через `tg version`
+VERSION = "0.6.0"  # единственный источник версии: build.sh берёт отсюда, install.sh показывает через `tg version`
 if len(sys.argv) > 1 and sys.argv[1] in ("version", "--version"):  # до чтения конфига: версия работает всегда
     print(f"tg-bridge {VERSION}"); sys.exit(0)
 from pathlib import Path
@@ -38,6 +38,54 @@ def _chat_allowed(cid):
         except (TypeError, ValueError):
             continue
     return False
+
+INVITES = CFG_DIR / "invites.json"
+INVITE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"  # A-Z2-7 (алфавит base32, RFC 4648)
+
+def _invite_load():
+    """Список приглашений из invites.json (нет файла или битый — пустой список)."""
+    try:
+        data = json.loads(INVITES.read_text())
+    except (FileNotFoundError, ValueError):
+        return []
+    return data if isinstance(data, list) else []
+
+def _invite_save(items):
+    INVITES.write_text(json.dumps(items, indent=1) + "\n")
+    INVITES.chmod(0o600)
+
+def _invite_new(ttl_hours=24, now=None):
+    """Создать одноразовый код (8 символов A-Z2-7, secrets.choice) на ttl_hours часов.
+    Истёкшие неиспользованные приглашения при этом выкидываются."""
+    import secrets
+    now = time.time() if now is None else now
+    items = [x for x in _invite_load()
+             if not (x.get("used_by") is None and float(x.get("expires") or 0) <= now)]
+    have = {x.get("code") for x in items}
+    code = "".join(secrets.choice(INVITE_ALPHABET) for _ in range(8))
+    while code in have:
+        code = "".join(secrets.choice(INVITE_ALPHABET) for _ in range(8))
+    items.append({"code": code, "expires": int(now + ttl_hours * 3600), "used_by": None, "used_at": None})
+    _invite_save(items)
+    return code
+
+def _invite_match(text, now=None):
+    """Активное приглашение (не использовано, не истекло), чей код совпадает с текстом; иначе None."""
+    if not text or not isinstance(text, str):
+        return None
+    code = text.strip().upper()
+    if not code:
+        return None
+    now = time.time() if now is None else now
+    for x in _invite_load():
+        if str(x.get("code") or "").upper() != code:
+            continue
+        if x.get("used_by") is not None:
+            continue
+        if float(x.get("expires") or 0) <= now:
+            continue
+        return x
+    return None
 
 def api(method, token=None, **params):
     tok = token or (CFG or {}).get("token")
@@ -250,6 +298,100 @@ def _pending_items(pending):
             out.append({"chat": owner, "text": str(p)})
     return out
 
+def invite(argv):
+    need()
+    sub = argv[0] if argv else "create"
+    if sub in ("create", "new") or sub.startswith("--"):
+        ttl = 24
+        if "--ttl" in argv:
+            i = argv.index("--ttl")
+            if i + 1 >= len(argv):
+                sys.exit("tg invite: --ttl требует число часов (1..168)")
+            try:
+                ttl = int(argv[i + 1])
+            except ValueError:
+                sys.exit("tg invite: --ttl должен быть целым числом часов (1..168)")
+            if not 1 <= ttl <= 168:
+                sys.exit("tg invite: --ttl должен быть от 1 до 168 часов")
+        code = _invite_new(ttl)
+        print(f"Код приглашения: {code}")
+        print(f"Отправь этот код боту одним сообщением в течение {ttl} ч.")
+        print("Передай код человеку: он сам зарегистрирует свой чат, когда отправит код боту.")
+    elif sub == "list":
+        now = time.time()
+        items = [x for x in _invite_load()
+                 if x.get("used_by") is None and float(x.get("expires") or 0) > now]
+        if not items:
+            print("Активных приглашений нет.")
+            return
+        for x in items:
+            left = int((float(x["expires"]) - now + 3599) // 3600)
+            print(f"{x['code']} — ещё {left} ч")
+    elif sub == "revoke":
+        if len(argv) < 2 or not argv[1].strip():
+            sys.exit("tg invite revoke: укажи код приглашения")
+        code = argv[1].strip().upper()
+        items = _invite_load()
+        left = [x for x in items if str(x.get("code") or "").upper() != code]
+        if len(left) == len(items):
+            sys.exit(f"tg invite revoke: код {code} не найден")
+        _invite_save(left)
+        print(f"Приглашение {code} отозвано.")
+    else:
+        sys.exit(f"tg invite: неизвестная подкоманда {sub} (create, list, revoke)")
+
+def _tg_send_safe(chat_id, text):
+    """sendMessage без падения watcher'а: ошибку только логируем."""
+    try:
+        api("sendMessage", chat_id=chat_id, text=text, disable_web_page_preview="true")
+        return True
+    except Exception as e:
+        print(f"watch: не удалось отправить в чат {chat_id}: {e}", flush=True)
+        return False
+
+def _register_chat(cid, c, inv):
+    """Регистрация чата по активному приглашению: allowed_chats в config.json, used_by, ответы."""
+    global CFG
+    cfg_path = CFG_DIR / "config.json"
+    cfg = json.loads(cfg_path.read_text()) if cfg_path.exists() else dict(CFG or {})
+    allowed = list(cfg.get("allowed_chats") or [])
+    if str(cid) not in [str(x) for x in allowed]:
+        allowed.append(int(cid))
+    cfg["allowed_chats"] = allowed
+    cfg_path.write_text(json.dumps(cfg, indent=1) + "\n")
+    cfg_path.chmod(0o600)
+    CFG = cfg
+    now = int(time.time())
+    items = _invite_load()
+    for x in items:
+        if x.get("code") == inv.get("code"):
+            x["used_by"], x["used_at"] = int(cid), now
+    _invite_save(items)
+    _tg_send_safe(cid, "Доступ открыт! Просто напиши вопрос — ассистент ответит. Команды: /help")
+    who = c.get("username") or c.get("first_name") or c.get("title") or ""
+    if c.get("username"):
+        who = "@" + str(who)
+    msg = f"Зарегистрирован чат {cid}" + (f" ({who})" if who else "") + " по приглашению."
+    if not cfg.get("deliver_cmd"):
+        msg += "\nВнимание: без deliver_cmd семейные чаты не получают ответов (только облачный режим)."
+    _tg_send_safe(CFG["chat_id"], msg)
+    print(f"watch: зарегистрирован чат {cid} ({who or 'без имени'}) по приглашению", flush=True)
+
+HINT_TEXT = ("Это личный бот. Попроси у владельца код приглашения "
+             "и отправь его сюда одним сообщением.")
+
+def _hint_once(cid, st):
+    """Подсказка неизвестному чату — один раз на чат (state.json → hinted, последние 200)."""
+    hinted = st.setdefault("hinted", [])
+    if cid in hinted:
+        return False
+    if not _tg_send_safe(cid, HINT_TEXT):
+        return False
+    hinted.append(cid)
+    del hinted[:-200]
+    print(f"watch: подсказка неизвестному чату {cid}", flush=True)
+    return True
+
 def watch_loop():
     need()
     while True:
@@ -275,6 +417,12 @@ def watch_loop():
                     print(f"watch: recv {u['update_id']} {time.strftime('%F %T')} [{cid}]: {text}", flush=True)
                     if not _deliver(text, cid):
                         pending.append({"chat": cid, "text": text})
+                else:
+                    inv = _invite_match(m.get("text") or m.get("caption") or "")
+                    if inv is not None:
+                        _register_chat(cid, c, inv)
+                    else:
+                        _hint_once(cid, st)
             if updates or pending != st.get("pending", []):
                 st["offset"], st["pending"] = offset, pending
                 STATE.write_text(json.dumps(st) + "\n"); STATE.chmod(0o600)
@@ -423,4 +571,4 @@ def setup(argv):
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "me"
-    {"send": send, "read": read, "me": me, "watch": watch, "watch-loop": lambda _: watch_loop(), "setup": setup}.get(cmd, lambda _: sys.exit(f"tg: неизвестная команда {cmd}"))(sys.argv[2:])
+    {"send": send, "read": read, "me": me, "watch": watch, "watch-loop": lambda _: watch_loop(), "setup": setup, "invite": invite}.get(cmd, lambda _: sys.exit(f"tg: неизвестная команда {cmd}"))(sys.argv[2:])
