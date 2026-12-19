@@ -2,7 +2,7 @@
 """TG-канал личного бота: send/read/watch/me. Конфиг: ~/.config/tg-bridge/config.json (600)."""
 import json, os, sys, time, urllib.error, urllib.request, urllib.parse
 
-VERSION = "0.4.1"  # единственный источник версии: build.sh берёт отсюда, install.sh показывает через `tg version`
+VERSION = "0.5.0"  # единственный источник версии: build.sh берёт отсюда, install.sh показывает через `tg version`
 if len(sys.argv) > 1 and sys.argv[1] in ("version", "--version"):  # до чтения конфига: версия работает всегда
     print(f"tg-bridge {VERSION}"); sys.exit(0)
 from pathlib import Path
@@ -18,18 +18,50 @@ def need():
     if CFG is None:
         sys.exit("tg: нет конфига — выполни `tg setup` (или см. README)")
 
+def _chat_allowed(cid):
+    """Разрешён ли чат: владелец (chat_id) — всегда, семья — из allowed_chats конфига."""
+    if CFG is None:
+        return False
+    try:
+        cid = int(cid)
+    except (TypeError, ValueError):
+        return False
+    try:
+        if cid == int(CFG.get("chat_id")):
+            return True
+    except (TypeError, ValueError):
+        pass
+    for x in (CFG.get("allowed_chats") or []):
+        try:
+            if cid == int(x):
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
+
 def api(method, token=None, **params):
     tok = token or (CFG or {}).get("token")
     if not tok:
         sys.exit("tg: нет токена — выполни `tg setup`")
     data = urllib.parse.urlencode(params).encode()
-    try:
-        with urllib.request.urlopen(f"https://api.telegram.org/bot{tok}/{method}", data=data, timeout=90) as r:
-            d = json.load(r)
-    except urllib.error.HTTPError as e:
-        if e.code == 409:
-            sys.exit("tg: getUpdates занят другим процессом (watcher?) — останови его: tg watch stop")
-        raise
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(f"https://api.telegram.org/bot{tok}/{method}", data=data, timeout=90) as r:
+                d = json.load(r)
+            break
+        except urllib.error.HTTPError as e:
+            if e.code == 409:
+                sys.exit("tg: getUpdates занят другим процессом (watcher?) — останови его: tg watch stop")
+            if e.code == 429 and attempt < 3:  # максимум 3 повтора по retry_after
+                retry_after = 5.0
+                try:
+                    body = json.loads(e.read().decode("utf-8", "replace"))
+                    retry_after = max(0.0, float((body.get("parameters") or {}).get("retry_after", 5)))
+                except Exception:
+                    pass
+                time.sleep(retry_after)
+                continue
+            raise
     if not d.get("ok"):
         sys.exit(f"telegram: {d}")
     return d["result"]
@@ -46,12 +78,24 @@ def send(argv):
     need()
     html = "--html" in argv
     argv = [a for a in argv if a != "--html"]
+    chat_id = CFG["chat_id"]
+    if "--chat-id" in argv:
+        i = argv.index("--chat-id")
+        if i + 1 >= len(argv):
+            sys.exit("tg send: --chat-id требует номер чата")
+        try:
+            chat_id = int(argv[i + 1])
+        except ValueError:
+            sys.exit("tg send: --chat-id должен быть числом")
+        argv = argv[:i] + argv[i + 2:]
+        if not _chat_allowed(chat_id):
+            sys.exit(f"tg send: чат {chat_id} не разрешён (allowed_chats в конфиге)")
     text = sys.stdin.read() if argv and argv[0] == "-" else " ".join(argv)
     if not text.strip():
         sys.exit("tg send: пустой текст")
     ids = []
     for part in chunks(text):
-        params = {"chat_id": CFG["chat_id"], "text": part, "disable_web_page_preview": "true"}
+        params = {"chat_id": chat_id, "text": part, "disable_web_page_preview": "true"}
         if html:
             params["parse_mode"] = "HTML"
         ids.append(api("sendMessage", **params)["message_id"])
@@ -155,21 +199,29 @@ def _term_ready(term):
         return False, f"в терминале нет агента (foreground={fg or 'пусто'})"
     return True, fg
 
-def _deliver(text):
+def _deliver(text, chat_id=None):
     """Доставить сообщение агенту. Если в конфиге задан deliver_cmd — это хук доставки:
-    текст сообщения уходит в stdin команды, код выхода 0 = доставлено, иначе очередь и повтор.
-    Без хука — прежнее поведение: доставка в терминал Herdr через hc send."""
+    текст сообщения уходит в stdin команды, чат-источник — в TG_CHAT_ID; код выхода 0 = доставлено,
+    иначе очередь и повтор. Без хука — прежнее поведение: только владелец, доставка в терминал
+    Herdr через hc send; сообщения семейных чатов отбрасываются (очередь не растёт)."""
     import subprocess
+    owner = (CFG or {}).get("chat_id")
+    if chat_id is None:
+        chat_id = owner
     hook = (CFG or {}).get("deliver_cmd")
     if hook:
+        env = dict(os.environ, TG_CHAT_ID=str(chat_id))
         try:
-            r = subprocess.run(hook, shell=True, input=text, capture_output=True, text=True, timeout=900)
+            r = subprocess.run(hook, shell=True, input=text, capture_output=True, text=True, timeout=900, env=env)
         except Exception as e:
             print(f"watch: ошибка хука доставки: {e}", flush=True)
             return False
         if r.returncode != 0:
             print(f"watch: хук доставки rc={r.returncode}: {(r.stderr or r.stdout).strip()[:300]}", flush=True)
             return False
+        return True
+    if str(chat_id) != str(owner):
+        print("watch: семейные чаты требуют deliver_cmd — сообщение отброшено", flush=True)
         return True
     term = json.loads(WATCH.read_text())["terminal"]
     ok, why = _term_ready(term)
@@ -187,30 +239,42 @@ def _deliver(text):
         return False
     return True
 
+def _pending_items(pending):
+    """Очередь pending: элементы — {"chat": id, "text": str}; старые str читаются как от владельца."""
+    owner = (CFG or {}).get("chat_id")
+    out = []
+    for p in pending or []:
+        if isinstance(p, dict):
+            out.append({"chat": p.get("chat", owner), "text": str(p.get("text", ""))})
+        else:
+            out.append({"chat": owner, "text": str(p)})
+    return out
+
 def watch_loop():
     need()
     while True:
         try:
             st = json.loads(STATE.read_text()) if STATE.exists() else {}
-            offset, pending = st.get("offset", 0), st.get("pending", [])
+            offset, pending = st.get("offset", 0), _pending_items(st.get("pending", []))
             if pending:
                 left = []
-                for text in pending:
-                    if _deliver(text):
-                        print(f"watch: из очереди доставлено: {text[:60]}", flush=True)
+                for it in pending:
+                    if _deliver(it["text"], it["chat"]):
+                        print(f"watch: из очереди доставлено: {it['text'][:60]}", flush=True)
                     else:
-                        left.append(text)
+                        left.append(it)
                 pending = left
             updates = api("getUpdates", offset=offset + 1, timeout=30, allowed_updates=["message"])
             for u in updates:
                 m = u.get("message") or {}
                 c = m.get("chat") or {}
+                cid = c.get("id")
                 offset = max(offset, u["update_id"])
-                if c.get("id") == CFG["chat_id"]:
+                if _chat_allowed(cid):
                     text = msg_text(m, st.setdefault("seen", []))
-                    print(f"watch: recv {u['update_id']} {time.strftime('%F %T')}: {text}", flush=True)
-                    if not _deliver(text):
-                        pending.append(text)
+                    print(f"watch: recv {u['update_id']} {time.strftime('%F %T')} [{cid}]: {text}", flush=True)
+                    if not _deliver(text, cid):
+                        pending.append({"chat": cid, "text": text})
             if updates or pending != st.get("pending", []):
                 st["offset"], st["pending"] = offset, pending
                 STATE.write_text(json.dumps(st) + "\n"); STATE.chmod(0o600)
