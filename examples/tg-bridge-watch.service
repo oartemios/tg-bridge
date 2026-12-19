@@ -31,6 +31,31 @@ PrivateTmp=true
 ProtectKernelTunables=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
+# Усиление песочницы: сервису не нужны capabilities и лишние права.
+# Без modules/логов ядра, смены hostname и часов, новых namespaces и realtime:
+# агент не должен влиять на систему за пределами своего каталога.
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectHostname=true
+# Процессы других пользователей и не-pid видимость не нужны (watcher видит только свои).
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=true
+RestrictRealtime=true
+# Сеть — только локальные сокеты и IPv4/IPv6 (Telegram API, локальный pi).
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=true
+PrivateDevices=true
+# Только системные вызовы обычного сервиса; JIT-запрет (MemoryDenyWriteExecute)
+# намеренно не ставим — он ломает JIT Node.js.
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# Лимиты процессов и прав на создаваемые файлы (конфиг с токеном — только владельцу)
+TasksMax=256
+UMask=0077
 # Лимиты, чтобы взбесившийся агент не съел сервер
 MemoryMax=1500M
 CPUQuota=150%
