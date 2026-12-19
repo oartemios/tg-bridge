@@ -38,7 +38,7 @@ terminal; `tg send`/`tg read` work even outside Herdr. Config `~/.config/tg-brid
   While it runs, `tg read` shows nothing new (the watcher advances the shared offset).
 - Cloud mode: with `deliver_cmd` in config the watcher delivers messages to that hook command
   (stdin, exit 0 = delivered) instead of a Herdr terminal; `TG_CHAT_ID` in the hook's env is the
-  id of the allowed chat that wrote (owner or `allowed_chats`) — see `docs/cloud-agent.md`.
+  id of the allowed chat that wrote (owner or `allowed_chats`) — see `docs/cloud-family.md`.
   Family chats run the bundled `pi-bridge.py` read-only by default (`--tools read,grep,find,ls`,
   no bash/edit/write); `TG_PI_FAMILY_TOOLS` overrides that list (empty = full tools, deliberate
   opt-out); the owner always gets full tools.

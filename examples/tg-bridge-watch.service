@@ -1,5 +1,5 @@
 # Демон tg-bridge для облачной VM: watcher в foreground под надзором systemd.
-# Полная инструкция и модель безопасности: docs/cloud-agent.md.
+# Полная инструкция: docs/cloud-agent.md; модель безопасности: docs/cloud-security.md.
 #
 # Подготовка (от root), домашний каталог сервиса — /var/lib/tg-bridge:
 #   useradd --system --create-home --home-dir /var/lib/tg-bridge --shell /usr/sbin/nologin tgbridge
