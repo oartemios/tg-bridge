@@ -332,6 +332,14 @@ Watcher и pi могут жить под разными пользователя
 пользователь `tgbridge` и установленный tg-bridge уже есть (см. шапку
 `examples/tg-bridge-watch.service`).
 
+Рецепт проверен вживую. Если pi уже установлен системно (NodeSource + `npm install -g`,
+бинарь `/usr/bin/pi`), шаг 1 упрощается: создайте только пользователя, а в обёртке и
+sudoers-правиле указывайте `/usr/bin/pi` — root-овый бинарь даже надёжнее: `tgagent` не может
+его подменить. Ключ провайдера в этом случае перенесите в auth-хранилище `tgagent`
+(`pi auth login` или копированием `auth.json`, см. миграцию ниже). Важно: `sudo` сбрасывает
+окружение (`env_reset`) — переменные watcher'а вроде `OPENAI_API_KEY` до pi не доходят,
+ключ обязан быть в auth-хранилище `tgagent`.
+
 1. Создайте пользователя `tgagent` и установите ему pi с ключом провайдера (ключ ляжет в
    `/var/lib/tgagent/.pi/agent/auth.json` с правами 600, каталог `.pi` — 700):
 
@@ -392,6 +400,46 @@ TG_PI_BIN=/var/lib/tg-bridge/bin/pi-agent
 Затем `systemctl daemon-reload && systemctl restart tg-bridge-watch` (перезапуск нужен и
 после `usermod`, чтобы сервис получил новую группу). Проверка — шаг 5 развёртывания и
 `/status` в Telegram.
+
+**Миграция существующей установки (сохранить память и файлы).** Если pi уже работал под
+`tgbridge`, перенесите его конфиг, сессии и рабочий каталог — иначе агент начнёт с чистого
+листа. Одного `auth.json` мало: кастомные провайдеры живут ещё и в `models-store.json` и
+`settings.json`. Команды от root:
+
+```sh
+# конфиг pi и сессии
+install -d -o tgagent -g tgagent -m 700 /var/lib/tgagent/.pi/agent
+for f in auth.json models-store.json settings.json; do
+  install -o tgagent -g tgagent -m 600 /var/lib/tg-bridge/.pi/agent/$f /var/lib/tgagent/.pi/agent/$f
+done
+cp -a /var/lib/tg-bridge/.pi/agent/sessions /var/lib/tgagent/.pi/agent/
+chown -R tgagent:tgagent /var/lib/tgagent/.pi
+# рабочий каталог (bridge-state.json, chats/, tasks/)
+install -d -o tgagent -g tgagent -m 2770 /var/lib/tgagent/tg-agent
+cp -a /var/lib/tg-bridge/tg-agent/. /var/lib/tgagent/tg-agent/
+chown -R tgagent:tgagent /var/lib/tgagent/tg-agent
+find /var/lib/tgagent/tg-agent -type d -exec chmod 2770 {} +
+find /var/lib/tg-agent/tg-agent -type f -exec chmod 660 {} +
+```
+
+Сессии помнят старый рабочий каталог: и в имени каталога сессий (cwd закодирован в имени),
+и внутри `.jsonl`. Без переноса pi откажется продолжать («Stored session working directory
+does not exist»). Переименуйте каталоги и поправьте путь внутри файлов:
+
+```sh
+cd /var/lib/tgagent/.pi/agent/sessions
+for d in ./--var-lib-tg-bridge-tg-agent*; do
+  mv -- "$d" "./$(basename "$d" | sed s/--var-lib-tg-bridge-tg-agent/--var-lib-tgagent-tg-agent/)"
+done
+find . -name '*.jsonl' -exec sed -i 's|/var/lib/tg-bridge/tg-agent|/var/lib/tgagent/tg-agent|g' {} +
+chown -R tgagent:tgagent .
+```
+
+(`mv --` обязателен: имена каталогов начинаются с `--`.) После перезапуска сервиса проверьте
+память: вопрос «о чём мы говорили?» должен получить содержательный ответ. Старые каталоги
+`/var/lib/tg-bridge/tg-agent` и `.pi` не удаляйте сразу — это запасной путь для отката.
+Ручная проверка хука от `tgbridge` требует явных переменных (`TG_PI_DIR`, `TG_PI_BIN`, `PATH`):
+`/etc/tg-bridge/env` читается только root'ом — systemd читает его до сброса прав, это нормально.
 
 Что получается: watcher работает под `tgbridge`, конфиг с токеном бота —
 `/var/lib/tg-bridge/.config/tg-bridge/config.json` (файл 600, каталог 700) — пользователю
