@@ -45,7 +45,7 @@
 
 Безопасность: pi исполняет инструменты с правами своего процесса и не имеет
 встроенной системы разрешений. Запускайте под отдельным пользователем или
-в песочнице — см. docs/cloud-agent.md, раздел «Безопасность».
+в песочнице — см. docs/cloud-security.md.
 """
 import json, os, signal, subprocess, sys, time, uuid
 from pathlib import Path
